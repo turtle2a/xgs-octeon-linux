@@ -628,6 +628,29 @@ if [ -z "$DESTDIR" ] && [ -d "/sys/class/net/$mgmt_if" ] && command -v nmcli >/d
 		echo "xgs-linux-install: if $mgmt_if should keep a fixed address, delete it yourself: sudo nmcli connection delete uuid $mgmt_uuid"
 	done
 fi
+# Name resolution for the appliance itself (git, package updates over SSH).
+# /etc/resolv.conf must name at least one DNS server other than this host.
+# When it does not, keep a copy and put two public servers first; lines already
+# in the file stay below them. A file that names an outside server is left
+# alone, and no NetworkManager profile is changed.
+if [ -z "$DESTDIR" ]; then
+	dns_remote=$(awk '$1 == "nameserver" && $2 !~ /^(127\.|::1$)/ { print $2 }' /etc/resolv.conf 2>/dev/null || true)
+	if [ -z "$dns_remote" ]; then
+		echo ""
+		if [ -L /etc/resolv.conf ]; then
+			echo "xgs-linux-install: NOTE: /etc/resolv.conf is a link to $(readlink /etc/resolv.conf) (managed by a local resolver); left unchanged."
+		else
+			[ -e /etc/resolv.conf ] && cp -p /etc/resolv.conf /etc/resolv.conf.xgs-bak
+			{
+				printf 'nameserver 9.9.9.9\nnameserver 64.6.64.6\n'
+				if [ -e /etc/resolv.conf ]; then cat /etc/resolv.conf.xgs-bak; fi
+			} > /etc/resolv.conf.xgs-new && mv /etc/resolv.conf.xgs-new /etc/resolv.conf
+			echo "xgs-linux-install: /etc/resolv.conf named no outside DNS server: added 9.9.9.9 and 64.6.64.6 (a previous file is kept as /etc/resolv.conf.xgs-bak)."
+			echo "xgs-linux-install: NetworkManager can rewrite this file at a reboot; to keep your own servers, set them on the management port"
+			echo "xgs-linux-install: and remove any DNS override under /etc/NetworkManager/conf.d/ ([global-dns-domain-*] or a dns= line)."
+		fi
+	fi
+fi
 if [ -z "$DESTDIR" ]; then
 	echo ""
 	echo "xgs-linux-install: *** REBOOT REQUIRED to load OCTEP and apply boot options: sudo reboot ***"
