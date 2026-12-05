@@ -30,9 +30,9 @@ until case $(cat "$DEV/sdp_state" 2>/dev/null) in *rings=armed*handshake=complet
 done
 [ -w "$PARAM" ] || fail "loaded octep has no writable flow_offload"
 
-# Baseline params = the tested configuration (same as octep-hook-live.sh); override via env.
+# Baseline params = the configuration that passed on 5 Dec 2026 (cut-through verdict, routed rewrite: TTL, both MACs, VLAN header); override via env.
 P=/sys/module/octep/parameters
-for kv in ft_tcp_state=Y ft_offload_nat=Y ft_verdict=${OCTEP_FT_VERDICT:-1} ft_brctl=${OCTEP_FT_BRCTL:-0} \
+for kv in ft_tcp_state=Y ft_offload_nat=Y ft_verdict=${OCTEP_FT_VERDICT:-2} ft_brctl=${OCTEP_FT_BRCTL:-15} \
 	ft_delay_ms=${OCTEP_FT_DELAY_MS:-0} ft_cutin=${OCTEP_FT_CUTIN:-0}; do
 	[ -w "$P/${kv%%=*}" ] && echo "${kv#*=}" >"$P/${kv%%=*}" 2>/dev/null
 done
@@ -64,4 +64,5 @@ case $(cat "$DEV/offload") in
 *) fail "firmware gate not on+acknowledged: $(cat "$DEV/offload")" ;;
 esac
 nft list flowtable inet "$TABLE" ft >/dev/null 2>&1 || fail "flowtable $TABLE missing"
+[ -e /var/tmp/octep-boot-read ] && /bin/sh "${0%/*}/../tests/octep-npu-boot-read.sh" after-offload || true
 echo "xgs-offload-enable: OFFLOAD ENABLED (verdict=$(cat $P/ft_verdict) brctl=$(cat $P/ft_brctl) tcp_state=$(cat $P/ft_tcp_state) flow_offload=Y, gate on+acknowledged, flowtable $TABLE on $LAN,$WAN)"

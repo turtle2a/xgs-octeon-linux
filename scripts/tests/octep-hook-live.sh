@@ -149,11 +149,11 @@ if [ "$(cat /var/tmp/octep-ft-ports0 2>/dev/null)" = 1 ]; then echo Y > /sys/mod
 num /var/tmp/octep-ft-mflow-extra > /sys/module/octep/parameters/ft_mflow_extra 2>/dev/null
 num /var/tmp/octep-ft-l3-rev > /sys/module/octep/parameters/ft_l3_rev 2>/dev/null
 if [ "$(cat /var/tmp/octep-ft-tcp-state 2>/dev/null)" = 1 ]; then echo Y > /sys/module/octep/parameters/ft_tcp_state; else echo N > /sys/module/octep/parameters/ft_tcp_state; fi 2>/dev/null
-{ echo "${OCTEP_FT_VERDICT:-1}" > /sys/module/octep/parameters/ft_verdict; } 2>/dev/null
-echo "verdict=${OCTEP_FT_VERDICT:-1}"
+{ echo "${OCTEP_FT_VERDICT:-2}" > /sys/module/octep/parameters/ft_verdict; } 2>/dev/null
+echo "verdict=${OCTEP_FT_VERDICT:-2}"
 # Regressed to the committed c591b5f behaviour (it set only the single verdict bit, no brctl nibble, no offload delay, no staged cut-in);
 # every experiment since kept the same stall. Override with OCTEP_FT_BRCTL / OCTEP_FT_DELAY_MS / OCTEP_FT_CUTIN.
-{ echo "${OCTEP_FT_BRCTL:-0}" > /sys/module/octep/parameters/ft_brctl; } 2>/dev/null
+{ echo "${OCTEP_FT_BRCTL:-15}" > /sys/module/octep/parameters/ft_brctl; } 2>/dev/null
 { echo "${OCTEP_FT_DELAY_MS:-0}" > /sys/module/octep/parameters/ft_delay_ms; } 2>/dev/null
 echo "baseline params: ft_brctl=$(cat /sys/module/octep/parameters/ft_brctl) ft_delay_ms=$(cat /sys/module/octep/parameters/ft_delay_ms)"
 # Regressed: the staged cut-in (1) stalled live flows after its flip; straight-to-forward (0) is the default until it is proven better.

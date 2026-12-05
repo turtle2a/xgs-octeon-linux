@@ -14,6 +14,7 @@ transfer from a host behind the LAN port when the script says READY:
 
 | Script | What it does |
 | --- | --- |
+| `octep-offload-quick.sh [seconds] [samples] [on\|off]` | Fast offload verdict without packet captures: per sample, host CPU, NPU CPU and packets/s by path. `off` measures the host path with offload switched off. Exit 0 = pass. |
 | `octep-offload-check.sh [seconds] [LAN_IF] [WAN_IF]` | One-command offload check with a one-page summary. Exit 0 = pass. |
 | `octep-offload-check_octep0_1.sh` | The same check, preset for `octep0` (LAN) and `octep1` (WAN). |
 | `octep-offload-check_octep2_to_11.sh` | The same check for the other port pairs, one iperf3 run each. |

@@ -36,6 +36,7 @@
 #include <linux/sysfs.h>
 #include <linux/unaligned.h>
 #include <linux/workqueue.h>
+#include <net/ip.h>
 #include <net/flow_offload.h>
 #include <net/pkt_cls.h>
 #include <net/netfilter/nf_conntrack.h>
@@ -334,6 +335,12 @@ module_param_named(ft_l3_rev, octep_ft_l3_rev, uint, 0644);
 MODULE_PARM_DESC(ft_l3_rev,
 		 "L3 revision written into the flow-create microflows (experimental, default 0)");
 
+/* Experiment: send the firmware-state and L3 revisions once and write them into the microflows. */
+static bool octep_ft_rev_sync;
+module_param_named(ft_rev_sync, octep_ft_rev_sync, bool, 0644);
+MODULE_PARM_DESC(ft_rev_sync,
+		 "Send firmware state and L3 revisions (cmd 0/1) before the first flow and use them in the microflows (experimental, default off)");
+
 /* The flow-create record carries 60 bytes at offset 24 that match struct ip_ct_tcp (TCP window and state); they were always zero. */
 static bool octep_ft_tcp_state;
 module_param_named(ft_tcp_state, octep_ft_tcp_state, bool, 0644);
@@ -373,10 +380,10 @@ MODULE_PARM_DESC(ft_nhop_l3,
  * and both MAC addresses rewritten: 0xe. With 0 nothing is rewritten and NAT'd TCP stalled
  * after the first burst.
  */
-static unsigned int octep_ft_brctl = 0xe;
+static unsigned int octep_ft_brctl = 0xf;
 module_param_named(ft_brctl, octep_ft_brctl, uint, 0644);
 MODULE_PARM_DESC(ft_brctl,
-		 "Microflow bridge-control nibble, 0xe = routed (default), 0 = nothing rewritten");
+		 "Microflow bridge-control nibble, 0xf = routed (default), 0 = nothing rewritten");
 
 /* Experiment: extra bits ORed into each microflow operation word. */
 static unsigned int octep_ft_mflow_extra;
@@ -399,6 +406,46 @@ static unsigned int octep_ft_live_uid;
 module_param_named(ft_live_uid, octep_ft_live_uid, uint, 0644);
 MODULE_PARM_DESC(ft_live_uid,
 		 "16-bit live user id written into flow-create records (default 0)");
+
+/*
+ * usfp (usfp_netdev_mv.c, tx hook): the 64-byte metadata of a packet sent to the NPU carries
+ * md_valid and the microflow id, revision and valid bit the packet was received with.
+ */
+static bool octep_ft_tx_echo = true;
+module_param_named(ft_tx_echo, octep_ft_tx_echo, bool, 0644);
+MODULE_PARM_DESC(ft_tx_echo,
+		 "Write the microflow id a forwarded IPv4 TCP/UDP packet was received with into its transmit metadata (default Y)");
+
+static bool octep_ft_rev_at_enable = true;
+module_param_named(ft_rev_at_enable, octep_ft_rev_at_enable, bool, 0644);
+MODULE_PARM_DESC(ft_rev_at_enable, "Send the firewall-state and L3 forwarding revisions the microflows carry each time offload is switched on (default Y)");
+static atomic64_t octep_ft_tx_echo_frames;
+
+static int octep_ft_tx_echo_frames_get(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%lld\n", atomic64_read(&octep_ft_tx_echo_frames));
+}
+
+static const struct kernel_param_ops octep_ft_tx_echo_frames_ops = {
+	.get = octep_ft_tx_echo_frames_get,
+};
+module_param_cb(ft_tx_echo_frames, &octep_ft_tx_echo_frames_ops, NULL, 0444);
+MODULE_PARM_DESC(ft_tx_echo_frames, "Packets sent with a microflow id in the transmit metadata (read-only)");
+
+static bool octep_ft_live_uid_add = true;
+module_param_named(ft_live_uid_add, octep_ft_live_uid_add, bool, 0644);
+MODULE_PARM_DESC(ft_live_uid_add,
+		 "Register live user id 0 with the NPU (RPC_CMD_ADD_LIVE_UID) each time offload is turned on (default Y)");
+
+static bool octep_ft_tcp_seq_chk = true;
+module_param_named(ft_tcp_seq_chk, octep_ft_tcp_seq_chk, bool, 0644);
+MODULE_PARM_DESC(ft_tcp_seq_chk,
+		 "With ft_tcp_state: Y sends the TCP window block with the sequence check on; N sends only the window scales and the send-to-host-on-failure flag (default Y)");
+
+static bool octep_ft_ust;
+module_param_named(ft_ust, octep_ft_ust, bool, 0644);
+MODULE_PARM_DESC(ft_ust,
+		 "Give each offloaded session its own session revision and live user id instead of the ft_session_rev/ft_live_uid values (default off)");
 
 /*
  * Offload parity features. Every one is off by default; ft_parity switches on the whole group
@@ -588,6 +635,7 @@ union octep_vf_mbox_word {
 #define XGS_RPC_CFG_TIMEOUT_MS		3000
 #define XGS_RPC_CMD_TIMEOUT_MS		2000
 #define RPC_CMD_FW_STATE_REV_SET	0
+#define RPC_CMD_FW_L3_FWD_STATE_REV_SET	1
 #define RPC_CMD_FW_CFG_PARAMS_SET	2
 #define RPC_CMD_LIF_ADD_UPDATE	3
 #define RPC_CMD_PPORT_UPDATE	5
@@ -595,6 +643,7 @@ union octep_vf_mbox_word {
 #define RPC_CMD_MFLOW_PROGRAM	8
 #define RPC_CMD_FLOW_CREATE_FP	10
 #define RPC_CMD_CONN_RECLAIM_FP	16
+#define RPC_CMD_ADD_LIVE_UID	18
 #define RPC_CMD_PLATFORM_READ	36
 #define RPC_CMD_LO_LIF_READ	37
 #define RPC_CMD_LO_CONN_READ	38
@@ -900,7 +949,8 @@ static inline void octep_ft_fill_flow(struct octep_rpc_flow_create_payload *p,
 				      u32 conn, u32 conn_rev,
 				      const struct octep_rpc_mflow_payload *orig,
 				      const struct octep_rpc_mflow_payload *reply,
-				      const struct octep_ft_nat *nat)
+				      const struct octep_ft_nat *nat,
+				      u16 session_rev, u16 live_uid)
 {
 	u32 flags = conn_rev | (octep_ft_verdict & 3) << OCTEP_RPC_FLOW_VERDICT_BIT |
 		    OCTEP_RPC_FLOW_CONN_VALID << 30;
@@ -909,8 +959,8 @@ static inline void octep_ft_fill_flow(struct octep_rpc_flow_create_payload *p,
 	p->connection = cpu_to_le32(conn);
 	if (octep_ft_nhop_l3)
 		p->session = cpu_to_le32(conn);
-	p->session_revision = cpu_to_le16((u16)READ_ONCE(octep_ft_session_rev));
-	p->live_user = cpu_to_le16((u16)READ_ONCE(octep_ft_live_uid));
+	p->session_revision = cpu_to_le16(session_rev);
+	p->live_user = cpu_to_le16(live_uid);
 	if (nat) {
 		u8 *block = p->nat;
 		bool both = octep_ft_nat_both && (nat->snat || nat->dnat);
@@ -954,8 +1004,14 @@ static inline void octep_ft_fill_mflow_clear(struct octep_rpc_mflow_payload *p,
 #define OCTEP_FT_CONNS		8
 #define OCTEP_FT_CONN_BASE	10000
 #define OCTEP_FT_NHOP_BASE	100
-/* NHOP iface is the NWA port index, LIF + 2 (as offload-agent.py); a wrong value stalls that port's wire RX */
-#define OCTEP_FT_NWA_IFACE_BASE	2
+/*
+ * Added to a port's LIF interface number to give the next hop's interface id. The vendor host
+ * fills that id from the egress port id (usfp sp2fp_nhop.c) and its own next hops read back with
+ * the LIF interface number, so the default is 0; 2 is what earlier builds of this driver sent.
+ */
+static unsigned int octep_ft_nhop_iface_base;
+module_param_named(ft_nhop_iface_base, octep_ft_nhop_iface_base, uint, 0644);
+MODULE_PARM_DESC(ft_nhop_iface_base, "Offset added to the LIF interface number in a next hop (default 0, as the vendor host; 2 = builds before 5)");
 #define OCTEP_FT_MAX_AGE_MS	4000
 /* Frames a firmware track needs before a flow is latched; the first packets already carry the ids, so default to 1 (flows are created on the first packet). */
 static unsigned int octep_ft_min_frames = 1;
@@ -1204,6 +1260,8 @@ struct octep {
 	u16 rpc_fw_cfg;
 	bool rpc_fw_cfg_known;
 	u16 rpc_fw_rev;
+	u16 rpc_l3_rev;
+	u16 ft_sess_seq;
 	u64 rpc_fw_rev_bumps;
 	u64 alloc_cnt[7];
 	u64 alloc_cnt_all[OCTEP_RPC_SYS_COUNTER_COUNT];
@@ -2825,6 +2883,100 @@ static int octep_dp_stop(struct net_device *netdev)
 	return 0;
 }
 
+#define XGS_TX_MD_AT_FLOW		8
+
+/*
+ * A packet forwarded by the software flowtable carries no conntrack reference. Its headers are
+ * already translated, so match the received tuple on both ports plus the address NAT left alone.
+ */
+static u32 xgs_tx_flow_ident_hdr(struct octep *octep, const struct sk_buff *skb)
+{
+	const struct iphdr *iph;
+	const __be16 *ports;
+	unsigned long flags;
+	unsigned int i, ihl;
+	u32 ident = 0;
+	u16 sport, dport;
+
+	if (skb_headlen(skb) < ETH_HLEN + sizeof(*iph) ||
+	    get_unaligned_be16(skb->data + 12) != ETH_P_IP)
+		return 0;
+	iph = (const struct iphdr *)(skb->data + ETH_HLEN);
+	ihl = iph->ihl * 4;
+	if (iph->version != 4 || ihl < sizeof(*iph) ||
+	    (iph->protocol != IPPROTO_TCP && iph->protocol != IPPROTO_UDP) ||
+	    (iph->frag_off & htons(IP_MF | IP_OFFSET)) ||
+	    skb_headlen(skb) < ETH_HLEN + ihl + 4)
+		return 0;
+	ports = (const __be16 *)((const u8 *)iph + ihl);
+	sport = get_unaligned_be16(ports);
+	dport = get_unaligned_be16(ports + 1);
+
+	spin_lock_irqsave(&octep->flow_stats_lock, flags);
+	for (i = 0; i < ARRAY_SIZE(octep->rx_flow_tracks); i++) {
+		const struct octep_rx_flow_track *k = &octep->rx_flow_tracks[i];
+
+		if (!k->used || !k->tuple_valid || k->family != 4 ||
+		    k->protocol != iph->protocol ||
+		    k->src_port != sport || k->dst_port != dport ||
+		    (memcmp(k->src_addr, &iph->saddr, 4) &&
+		     memcmp(k->dst_addr, &iph->daddr, 4)))
+			continue;
+		ident = (k->id & OCTEP_DP_RX_FLOW_ID_MASK) |
+			((u32)k->revision << 25 & OCTEP_DP_RX_FLOW_REV_MASK) |
+			OCTEP_DP_RX_FLOW_VALID;
+		break;
+	}
+	spin_unlock_irqrestore(&octep->flow_stats_lock, flags);
+	return ident;
+}
+
+/*
+ * Microflow identity for a forwarded packet: the id the NPU stamped on received frames of the
+ * same on-wire tuple. conntrack keeps that tuple (before NAT) for the packet's direction.
+ * Returns 0 when the packet is local, not IPv4 TCP/UDP, or no id was seen for it.
+ */
+static u32 xgs_tx_flow_ident(struct octep *octep, const struct sk_buff *skb)
+{
+	const struct nf_conntrack_tuple *t;
+	enum ip_conntrack_info ctinfo;
+	struct nf_conn *ct;
+	unsigned long flags;
+	unsigned int i;
+	u32 ident = 0;
+	u16 sport, dport;
+
+	if (skb->sk)
+		return 0;
+	ct = nf_ct_get(skb, &ctinfo);
+	if (!ct)
+		return xgs_tx_flow_ident_hdr(octep, skb);
+	t = &ct->tuplehash[CTINFO2DIR(ctinfo)].tuple;
+	if (t->src.l3num != AF_INET ||
+	    (t->dst.protonum != IPPROTO_TCP && t->dst.protonum != IPPROTO_UDP))
+		return 0;
+	sport = ntohs(t->src.u.all);
+	dport = ntohs(t->dst.u.all);
+
+	spin_lock_irqsave(&octep->flow_stats_lock, flags);
+	for (i = 0; i < ARRAY_SIZE(octep->rx_flow_tracks); i++) {
+		const struct octep_rx_flow_track *k = &octep->rx_flow_tracks[i];
+
+		if (!k->used || !k->tuple_valid || k->family != 4 ||
+		    k->protocol != t->dst.protonum ||
+		    k->src_port != sport || k->dst_port != dport ||
+		    memcmp(k->src_addr, &t->src.u3.ip, 4) ||
+		    memcmp(k->dst_addr, &t->dst.u3.ip, 4))
+			continue;
+		ident = (k->id & OCTEP_DP_RX_FLOW_ID_MASK) |
+			((u32)k->revision << 25 & OCTEP_DP_RX_FLOW_REV_MASK) |
+			OCTEP_DP_RX_FLOW_VALID;
+		break;
+	}
+	spin_unlock_irqrestore(&octep->flow_stats_lock, flags);
+	return ident;
+}
+
 static netdev_tx_t octep_dp_xmit(struct sk_buff *skb,
 				 struct net_device *netdev)
 {
@@ -2835,6 +2987,7 @@ static netdev_tx_t octep_dp_xmit(struct sk_buff *skb,
 	unsigned long flags, stats_flags;
 	u8 *buf;
 	u32 slot, len, wire_len, pending;
+	u32 flow_ident = 0;
 	int err;
 
 	if (skb->ip_summed == CHECKSUM_PARTIAL && skb_checksum_help(skb)) {
@@ -2865,6 +3018,9 @@ static netdev_tx_t octep_dp_xmit(struct sk_buff *skb,
 		return NETDEV_TX_OK;
 	}
 
+	if (READ_ONCE(octep_ft_tx_echo))
+		flow_ident = xgs_tx_flow_ident(octep, skb);
+
 	spin_lock_irqsave(&octep->dp_tx_lock, flags);
 	if (!READ_ONCE(octep->dp_io_enabled) || !octep->dp_ring_count) {
 		spin_unlock_irqrestore(&octep->dp_tx_lock, flags);
@@ -2885,6 +3041,11 @@ static netdev_tx_t octep_dp_xmit(struct sk_buff *skb,
 	memset(buf, 0, OCTEP_DP_TAG_LEN);
 	put_unaligned_be16(port->tag, buf);
 	buf[OCTEP_DP_PPORT_HLEN] = 1;
+	if (flow_ident) {
+		put_unaligned_le32(flow_ident,
+				   buf + OCTEP_DP_PPORT_HLEN + XGS_TX_MD_AT_FLOW);
+		atomic64_inc(&octep_ft_tx_echo_frames);
+	}
 	wire_len = max_t(u32, len, OCTEP_DP_MIN_FRAME);
 	memset(buf + OCTEP_DP_TAG_LEN + len, 0, wire_len - len);
 	err = skb_copy_bits(skb, 0, buf + OCTEP_DP_TAG_LEN, len);
@@ -4428,10 +4589,12 @@ static int octep_rpc_post_command_locked(struct octep *octep, u8 command,
 		    command != RPC_CMD_PPORT_UPDATE &&
 		    command != RPC_CMD_FW_CFG_PARAMS_SET &&
 		    command != RPC_CMD_FW_STATE_REV_SET &&
+		    command != RPC_CMD_FW_L3_FWD_STATE_REV_SET &&
 		    command != RPC_CMD_NHOP_PROGRAM &&
 		    command != RPC_CMD_MFLOW_PROGRAM &&
 		    command != RPC_CMD_FLOW_CREATE_FP &&
 		    command != RPC_CMD_CONN_RECLAIM_FP &&
+		    command != RPC_CMD_ADD_LIVE_UID &&
 		    command != RPC_CMD_LO_LIF_READ &&
 		    command != RPC_CMD_LO_CONN_READ &&
 		    command != RPC_CMD_LO_MFLOW_READ &&
@@ -4838,6 +5001,32 @@ static ssize_t offload_store(struct device *dev,
 	octep->rpc_allow_write = true;
 	if (!enable && OCTEP_FT_FEAT(octep_ft_bulk_reclaim))
 		octep_ft_reclaim_all_locked(octep);
+	if (enable && READ_ONCE(octep_ft_live_uid_add)) {
+		/* Connections carry live user id 0 unless ft_live_uid/ft_ust say otherwise; register it. */
+		u8 uid[4] = {};
+		int uid_err = octep_rpc_post_command_locked(octep, RPC_CMD_ADD_LIVE_UID,
+							    uid, sizeof(uid));
+
+		dev_info(dev, "gate: live user id 0 %s (%d rc %u)\n",
+			 uid_err ? "not registered" : "registered", uid_err,
+			 octep->rpc_last_rc);
+	}
+	if (enable && READ_ONCE(octep_ft_rev_at_enable)) {
+		/* The NPU compares each microflow's two revisions with these; state them, do not assume them. */
+		u16 l3 = READ_ONCE(octep_ft_rev_sync) ? octep->rpc_l3_rev :
+						       (u16)READ_ONCE(octep_ft_l3_rev);
+		u8 rev[2];
+		int fw_err, l3_err;
+
+		put_unaligned_le16(octep->rpc_fw_rev, rev);
+		fw_err = octep_rpc_post_command_locked(octep, RPC_CMD_FW_STATE_REV_SET,
+						       rev, sizeof(rev));
+		put_unaligned_le16(l3, rev);
+		l3_err = octep_rpc_post_command_locked(octep, RPC_CMD_FW_L3_FWD_STATE_REV_SET,
+						       rev, sizeof(rev));
+		dev_info(dev, "gate: revisions fw_state=%u (%d) l3_fwd=%u (%d)\n",
+			 octep->rpc_fw_rev, fw_err, l3, l3_err);
+	}
 	err = octep_rpc_post_command_locked(octep,
 					    RPC_CMD_FW_CFG_PARAMS_SET,
 					    payload, sizeof(payload));
@@ -5541,15 +5730,23 @@ static void octep_ft_reclaim_all_locked(struct octep *octep)
  * The 60-byte TCP block of a flow-create request is the vendor's struct usfp_tcp_info
  * (usfp conn_table.h), not Linux's struct ip_ct_tcp:
  *   0..31   struct usfp_tcp_seq_td seen[2]: td_end, td_maxend, td_maxwin, td_maxack per direction
- *   32..55  last_seq, last_ack, last_end, retransmit and FIN tracking (left zero here)
+ *   32..47  last_seq, last_ack, last_end, retransmit count, last direction, last window
+ *   48..55  FIN tracking (left zero here)
  *   56      one word: seq_chk_on (bit 0), seq_chk_liberal_orig (bit 1), seq_chk_liberal_reply
- *           (bit 2), reply_td_scale (bits 16-23), orig_td_scale (bits 24-31)
+ *           (bit 2), send to the host when the sequence check fails (bit 3), reply_td_scale (bits 16-23), orig_td_scale (bits 24-31)
  * Both liberal bits are set so the NPU tolerates the gap between this snapshot and the frames
  * already in flight when the flow is handed over.
  */
 #define XGS_TCPI_AT_SEEN(d)		((d) * 16)
 #define XGS_TCPI_AT_BITS		56
 #define XGS_TCPI_SEQ_CHK_ON		0x00000001u
+#define XGS_TCPI_SP_IF_SEQ_CHK_FAILS		0x00000008u
+#define XGS_TCPI_AT_LAST_SEQ		32
+#define XGS_TCPI_AT_LAST_ACK		36
+#define XGS_TCPI_AT_LAST_END		40
+#define XGS_TCPI_AT_RETRANS		44
+#define XGS_TCPI_AT_LAST_DIR		45
+#define XGS_TCPI_AT_LAST_WIN		46
 #define XGS_TCPI_SEQ_CHK_LIBERAL_ORIG		0x00000002u
 #define XGS_TCPI_SEQ_CHK_LIBERAL_REPLY	0x00000004u
 #define XGS_TCPI_REPLY_TD_SCALE_SHIFT	16
@@ -5623,11 +5820,25 @@ static bool octep_ft_copy_tcp_state(const struct octep_ft_ent *e, u8 *out)
 		put_unaligned_le32(w + room, out + XGS_TCPI_AT_SEEN(d) + 8);
 		put_unaligned_le32(xgs_tcpi_maxack(seen, d), out + XGS_TCPI_AT_SEEN(d) + 12);
 	}
-	flags = XGS_TCPI_SEQ_CHK_ON | XGS_TCPI_SEQ_CHK_LIBERAL_ORIG | XGS_TCPI_SEQ_CHK_LIBERAL_REPLY |
+	/* Last-packet block: packets failing the sequence check are sent to the host */
+	put_unaligned_le32(ct->proto.tcp.last_seq, out + XGS_TCPI_AT_LAST_SEQ);
+	put_unaligned_le32(ct->proto.tcp.last_ack, out + XGS_TCPI_AT_LAST_ACK);
+	put_unaligned_le32(ct->proto.tcp.last_end, out + XGS_TCPI_AT_LAST_END);
+	out[XGS_TCPI_AT_RETRANS] = ct->proto.tcp.retrans;
+	out[XGS_TCPI_AT_LAST_DIR] = ct->proto.tcp.last_dir == IP_CT_DIR_REPLY;
+	put_unaligned_le16(ct->proto.tcp.last_win, out + XGS_TCPI_AT_LAST_WIN);
+	flags = XGS_TCPI_SEQ_CHK_ON | XGS_TCPI_SP_IF_SEQ_CHK_FAILS |
+		XGS_TCPI_SEQ_CHK_LIBERAL_ORIG | XGS_TCPI_SEQ_CHK_LIBERAL_REPLY |
 		((u32)seen[1].td_scale << XGS_TCPI_REPLY_TD_SCALE_SHIFT) |
 		((u32)seen[0].td_scale << XGS_TCPI_ORIG_TD_SCALE_SHIFT);
 	spin_unlock_bh(&ct->lock);
 	nf_ct_put(ct);
+	if (!READ_ONCE(octep_ft_tcp_seq_chk)) {
+		/* No window state handed over: sequence check off, scales kept */
+		memset(out, 0, XGS_TCPI_AT_BITS);
+		flags &= ~(XGS_TCPI_SEQ_CHK_ON | XGS_TCPI_SEQ_CHK_LIBERAL_ORIG |
+			   XGS_TCPI_SEQ_CHK_LIBERAL_REPLY);
+	}
 	put_unaligned_le32(flags, out + XGS_TCPI_AT_BITS);
 	return true;
 }
@@ -5669,6 +5880,36 @@ static int octep_ft_tcp_gate(const struct octep_ft_ent *e, u32 *inflight, u8 *re
 	return 0;
 }
 
+static u32 xgs_ft_l3_rev_now(const struct octep *octep)
+{
+	return READ_ONCE(octep_ft_rev_sync) ? octep->rpc_l3_rev :
+					      READ_ONCE(octep_ft_l3_rev);
+}
+
+/* Both revisions start at 0 in firmware; send 1 once so microflow writes can match a non-zero state. */
+static void xgs_ft_send_revs_locked(struct octep *octep)
+{
+	u8 payload[2] = { 1, 0 };
+	int err;
+
+	if (!READ_ONCE(octep_ft_rev_sync) || octep->rpc_fw_rev)
+		return;
+	err = octep_rpc_post_command_locked(octep, RPC_CMD_FW_STATE_REV_SET,
+					    payload, sizeof(payload));
+	if (!err)
+		err = octep_rpc_post_command_locked(octep, RPC_CMD_FW_L3_FWD_STATE_REV_SET,
+						    payload, sizeof(payload));
+	if (err) {
+		dev_info(&octep->pdev->dev, "ft: revision sync failed %d rc %u\n",
+			 err, octep->rpc_last_rc);
+		return;
+	}
+	octep->rpc_fw_rev = 1;
+	octep->rpc_l3_rev = 1;
+	octep->rpc_fw_rev_bumps++;
+	dev_info(&octep->pdev->dev, "ft: revision sync fw_rev=1 l3_rev=1\n");
+}
+
 /*
  * Program one connection: reply = the flow the wire is presenting (hot
  * candidate), orig = its paired entry on a borrowed idle slot.
@@ -5686,10 +5927,13 @@ static void octep_ft_program_locked(struct octep *octep,
 	const struct octep_ft_ent *corig, *crep;
 	const struct octep_rx_flow_track *sp;
 	unsigned int slot;
+	u16 session_rev, live_uid;
 	bool hot_is_orig;
 	int err = -ENOSPC;
 	const char *step = "none";
 	u32 last_spare = 0;
+
+	xgs_ft_send_revs_locked(octep);
 
 	/*
 	 * The two tuples of a flow sit in one array in struct flow_offload and
@@ -5711,11 +5955,11 @@ static void octep_ft_program_locked(struct octep *octep,
 
 	octep_ft_fill_nhop(&nh[0], OCTEP_FT_NHOP_BASE + 2 * slot, 0, corig->dmac,
 			   corig->smac,
-			   corig->iface + OCTEP_FT_NWA_IFACE_BASE, corig->tag,
+			   corig->iface + READ_ONCE(octep_ft_nhop_iface_base), corig->tag,
 			   min_t(unsigned int, octep_ft_nhop_mtu, U16_MAX));
 	octep_ft_fill_nhop(&nh[1], OCTEP_FT_NHOP_BASE + 2 * slot + 1, 0,
 			   crep->dmac, crep->smac,
-			   crep->iface + OCTEP_FT_NWA_IFACE_BASE, crep->tag,
+			   crep->iface + READ_ONCE(octep_ft_nhop_iface_base), crep->tag,
 			   min_t(unsigned int, octep_ft_nhop_mtu, U16_MAX));
 	nat.orig_src = corig->src;
 	nat.orig_dst = corig->dst;
@@ -5743,18 +5987,29 @@ static void octep_ft_program_locked(struct octep *octep,
 			    hot_is_orig ? hot->revision : sp->revision, 0,
 			    octep_ft_first_action(),
 			    OCTEP_FT_CONN_BASE + slot, 1,
-			    octep->rpc_fw_rev, octep_ft_l3_rev,
+			    octep->rpc_fw_rev, xgs_ft_l3_rev_now(octep),
 			    OCTEP_FT_NHOP_BASE + 2 * slot, 0,
 			    octep_ft_eff_timeout(), octep_ft_eff_brctl(corig->bridged));
 	octep_ft_fill_mflow(&mr, hot_is_orig ? sp->id : hot->id,
 			    hot_is_orig ? sp->revision : hot->revision, 1,
 			    octep_ft_first_action(),
 			    OCTEP_FT_CONN_BASE + slot, 1,
-			    octep->rpc_fw_rev, octep_ft_l3_rev,
+			    octep->rpc_fw_rev, xgs_ft_l3_rev_now(octep),
 			    OCTEP_FT_NHOP_BASE + 2 * slot + 1, 0,
 			    octep_ft_eff_timeout(), octep_ft_eff_brctl(corig->bridged));
+	if (READ_ONCE(octep_ft_ust)) {
+		/* Revision 0 means "no session", so the counter skips it. */
+		if (!++octep->ft_sess_seq)
+			octep->ft_sess_seq = 1;
+		session_rev = octep->ft_sess_seq;
+		live_uid = slot + 1;
+	} else {
+		session_rev = (u16)READ_ONCE(octep_ft_session_rev);
+		live_uid = (u16)READ_ONCE(octep_ft_live_uid);
+	}
 	octep_ft_fill_flow(&fc, OCTEP_FT_CONN_BASE + slot, 1, &mo, &mr,
-			   nat.snat || nat.dnat ? &nat : NULL);
+			   nat.snat || nat.dnat ? &nat : NULL,
+			   session_rev, live_uid);
 	if (octep_ft_tcp_state &&
 	    octep_ft_copy_tcp_state(corig, fc.tcp_state) && octep_ft_debug)
 		print_hex_dump(KERN_INFO, "ft: dbg tcp-state: ", DUMP_PREFIX_OFFSET,
@@ -5900,7 +6155,7 @@ static void octep_ft_rearm_locked(struct octep *octep)
 			octep_ft_fill_mflow(&m, c->id[i], c->rev[i], i,
 					    c->cutin_pending ? octep_ft_first_action() : (u32)octep_ft_mflow_action,
 					    OCTEP_FT_CONN_BASE + slot, 1,
-					    octep->rpc_fw_rev, octep_ft_l3_rev,
+					    octep->rpc_fw_rev, xgs_ft_l3_rev_now(octep),
 					    OCTEP_FT_NHOP_BASE + 2 * slot + i, 0,
 					    octep_ft_eff_timeout(),
 					    octep_ft_eff_brctl(c->tup.bridged));
@@ -5999,7 +6254,7 @@ static void octep_ft_cutin_locked(struct octep *octep)
 			octep_ft_fill_mflow(&m, c->id[i], c->rev[i], i,
 					    (u32)octep_ft_mflow_action,
 					    OCTEP_FT_CONN_BASE + slot, 1,
-					    octep->rpc_fw_rev, octep_ft_l3_rev,
+					    octep->rpc_fw_rev, xgs_ft_l3_rev_now(octep),
 					    OCTEP_FT_NHOP_BASE + 2 * slot + i, 0,
 					    octep_ft_eff_timeout(),
 					    octep_ft_eff_brctl(c->tup.bridged));
