@@ -126,12 +126,18 @@ with `firewalld` active it leaves the firewall alone and warns. To use `ufw` the
 The two basic rules:
 
 ```sh
-sudo ufw allow in on enp2s0 from 10.1.1.0/28   # management subnet, on the management port
-sudo ufw allow in from 10.4.4.0/28             # first LAN subnet
+sudo ufw allow in from 10.1.1.0/28   # management subnet
+sudo ufw allow in from 10.4.4.0/28   # first LAN subnet
 ```
 
-- The management subnet is the one `enp2s0` is on when the installer runs (the port is only
-  read, never configured). `10.1.1.0/28` is the test appliance's.
+- The management subnet is found by the installer: the subnet of every port that is not an NPU
+  port and has an address when it runs. No port name is assumed, so the onboard management port
+  and a USB Ethernet adapter are handled the same way. The port is only read, never configured.
+  `10.1.1.0/28` is the test appliance's.
+- If no such port has an address, the installer adds no management rule, warns, and does not
+  enable ufw (so it cannot lock you out). Set `XGS_UFW_MGMT_NET` and run it again.
+- Both rules go by source subnet and are not tied to a port name, so they keep working if a
+  port is renamed or the disk is moved to another appliance.
 - Inbound only. ufw blocks all other inbound by default, which includes the WAN port, and
   allows outbound by default, so no other rules are needed.
 - Traffic forwarded from the LAN to the WAN is handled by `xgs-nat.service`.
@@ -155,14 +161,15 @@ Installer settings:
 | Setting | Effect |
 |---|---|
 | `XGS_UFW=0` | Do not install, enable or change ufw. |
-| `XGS_UFW_MGMT_NET=<subnet>` | Use this management subnet instead of the one read from `enp2s0`. |
+| `XGS_UFW_MGMT_NET="<subnet> ..."` | Use these management subnets instead of the ones the installer finds. |
+| `XGS_UFW_FORCE=1` | Enable ufw even when no management subnet was found. |
 | `XGS_UFW_LAN_NETS="<subnet> ..."` | LAN subnets to allow instead of `10.4.4.0/28`; `none` adds no LAN rule. |
 
 Example, all nine LAN subnets:
 `sudo XGS_UFW_LAN_NETS="10.4.4.0/28 10.4.12.0/28 10.4.13.0/28 10.4.14.0/28 10.4.15.0/28 10.4.16.0/28 10.4.17.0/28 10.4.18.0/28 10.4.19.0/28" sh ./install.sh`
 
 On an upgrade, the installer removes the rules earlier releases added (one per `octep` port, and
-an open rule on `enp2s0`), after the management subnet rule is in place.
+the rules tied to `enp2s0`), after the management subnet rule is in place.
 
 `uninstall.sh` removes the LAN rule. It leaves ufw enabled and keeps the management rule, so a
 remote session is not cut off.

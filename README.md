@@ -181,11 +181,13 @@ The installer sets up the router functions automatically:
   every boot, with two basic rules:
 
   ```sh
-  sudo ufw allow in on enp2s0 from 10.1.1.0/28   # management subnet (read from enp2s0)
-  sudo ufw allow in from 10.4.4.0/28             # first LAN subnet
+  sudo ufw allow in from 10.1.1.0/28   # management subnet (found by the installer)
+  sudo ufw allow in from 10.4.4.0/28   # first LAN subnet
   ```
 
-  All other inbound traffic, including the WAN port, is blocked by ufw's default, and
+  The management subnet is taken from whichever non-NPU port has an address, so an
+  onboard port and a USB Ethernet adapter work the same way; yours may differ from the
+  example. All other inbound traffic, including the WAN port, is blocked by ufw's default, and
   outbound is allowed. The NPU's own link accepts only the NPU's address.
 
   To change a rule, for example to allow a different subnet:

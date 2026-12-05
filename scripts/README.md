@@ -33,7 +33,7 @@
 | `xgs-ufw-admin.sh` | Optional: limits ssh and RDP to an admin subnet. Dry run unless `--apply`. |
 
 **Firewall (ufw).** `install.sh` installs and enables ufw with two inbound rules: the management
-subnet on `enp2s0`, and the first LAN subnet (`10.4.4.0/28`). Everything else inbound, including
+subnet and the first LAN subnet (`10.4.4.0/28`), neither tied to a port. Everything else inbound, including
 the WAN, is blocked by default. To change a rule:
 
 ```sh

@@ -527,25 +527,44 @@ if [ "${XGS_SKIP_MICROCODE:-0}" != 1 ]; then
 	esac
 fi
 say "xgs-nat.service enabled: NAT/policy route out Port 2 (octep1) starts at boot"
-# Firewall: ufw is installed and enabled here, and stays enabled at boot. Two basic inbound rules:
-# the management subnet on the management port, and the LAN subnets. Nothing is allowed in from
+# Firewall: ufw is installed and enabled here, and stays enabled at boot. Two basic inbound rules,
+# both by source subnet and not tied to a port name: the management subnet and the LAN subnets. Nothing is allowed in from
 # the WAN, so ufw's default (deny incoming, allow outgoing) covers it. Outbound needs no rules.
 #   XGS_UFW=0            leave the firewall alone (nothing installed or enabled)
-#   XGS_UFW_MGMT_NET=    management subnet (default: the subnet enp2s0 is on; enp2s0 is only read)
+#   XGS_UFW_MGMT_NET=    management subnet(s) (default: the subnet of every non-NPU port that has an address)
 #   XGS_UFW_LAN_NETS=    LAN subnets (default: the first LAN, 10.4.4.0/28; a list adds more; "none" adds no LAN rule)
 XGS_LAN_NETS_DEFAULT="10.4.4.0/28"
 ufw_active() { ufw status 2>/dev/null | grep -q '^Status: active'; }
+# Management subnets: the IPv4 subnet of every port that is not an NPU port and has an address now.
+# No port name is assumed, so an onboard port and a USB Ethernet adapter are found the same way.
+ufw_mgmt_nets() {
+	if [ -n "${XGS_UFW_MGMT_NET:-}" ]; then
+		echo "$XGS_UFW_MGMT_NET"
+		return 0
+	fi
+	ip -o -4 route show scope link 2>/dev/null | while read -r net _ dev _; do
+		case $dev in lo | octep* | docker* | virbr* | veth* | br-* | tun* | tap* | wg*) continue ;; esac
+		[ ! -e "/sys/bus/pci/devices/${NPU_PCI:-0000:01:00.0}/net/$dev" ] || continue
+		case $net in 169.254.* | *[!0-9./]* | '') continue ;; esac
+		echo "$net"
+	done | sort -u
+}
+UFW_MGMT_OK=0
 ufw_lan_rules() {
-	mgmt_net=${XGS_UFW_MGMT_NET:-$(ip -o -4 route show dev enp2s0 scope link 2>/dev/null | awk 'NR==1{print $1}')}
-	case $mgmt_net in
-	*[!0-9./]* | '')
-		# No address on the management port yet: allow the port itself, so a session on it is not cut off.
-		ufw allow in on enp2s0 >/dev/null && say "ufw: allow in on enp2s0 (its subnet is not known yet)" ;;
-	*)
-		# The subnet rule goes in before the open rule of earlier releases is removed, so a session is never cut off.
-		ufw allow in on enp2s0 from "$mgmt_net" >/dev/null && say "ufw: allow in on enp2s0 from $mgmt_net" &&
-			ufw delete allow in on enp2s0 >/dev/null 2>&1 || true ;;
-	esac
+	for mgmt_net in $(ufw_mgmt_nets); do
+		case $mgmt_net in *[!0-9./]*) say "WARNING: ufw: skipping invalid management subnet $mgmt_net"; continue ;; esac
+		# The subnet rule goes in before the rules of earlier releases are removed, so a session is never cut off.
+		if ufw allow in from "$mgmt_net" >/dev/null; then
+			say "ufw: allow in from $mgmt_net (management subnet)"
+			UFW_MGMT_OK=1
+			ufw delete allow in on enp2s0 from "$mgmt_net" >/dev/null 2>&1 || true
+		fi
+	done
+	if [ "$UFW_MGMT_OK" = 1 ]; then
+		ufw delete allow in on enp2s0 >/dev/null 2>&1 || true
+	else
+		say "WARNING: ufw: no management subnet found (no non-NPU port has an address); set XGS_UFW_MGMT_NET=<subnet> and run the installer again"
+	fi
 	# Per-port rules written by earlier releases.
 	for i in 0 2 3 4 5 6 7 8 9; do
 		ufw delete allow in on octep$i proto udp to any port 67 >/dev/null 2>&1 || true
@@ -576,10 +595,14 @@ if [ "${XGS_UFW:-1}" = 1 ]; then
 			fi
 		fi
 		if command -v ufw >/dev/null 2>&1 && ! ufw_active; then
-			# The allow rules go in first, so an ssh session on the management or a LAN port survives the enable.
+			# The allow rules go in first, so an ssh session from the management or a LAN subnet survives the enable.
 			ufw_lan_rules
-			ufw --force enable >/dev/null && say "ufw enabled (also at boot)"
-			systemctl enable --quiet ufw.service 2>/dev/null || true
+			if [ "$UFW_MGMT_OK" = 1 ] || [ "${XGS_UFW_FORCE:-0}" = 1 ]; then
+				ufw --force enable >/dev/null && say "ufw enabled (also at boot)"
+				systemctl enable --quiet ufw.service 2>/dev/null || true
+			else
+				say "WARNING: ufw NOT enabled: without a management rule it could lock you out. Set XGS_UFW_MGMT_NET=<subnet>, or XGS_UFW_FORCE=1 to enable anyway"
+			fi
 		fi
 	fi
 fi

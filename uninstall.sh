@@ -209,8 +209,8 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: 
 		case $net in *[!0-9./]*) continue ;; esac
 		ufw delete allow in from "$net" >/dev/null 2>&1 || true
 	done
-	# ufw stays enabled and the management rule stays, so an ssh session on enp2s0 is not cut off.
-	echo "xgs-linux-uninstall: removed the installer's LAN ufw rules; ufw stays enabled and the management rule on enp2s0 is kept (see: ufw status numbered)"
+	# ufw stays enabled and the management subnet rule stays, so an ssh session from that subnet is not cut off.
+	echo "xgs-linux-uninstall: removed the installer's LAN ufw rules; ufw stays enabled and the management subnet rule is kept (see: ufw status numbered)"
 fi
 
 # NetworkManager profiles for the octep ports hold the LAN router addresses and
