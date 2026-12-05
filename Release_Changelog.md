@@ -36,6 +36,7 @@ Check after the reboot (start a 30 s iperf3 from a LAN client at READY; expect `
 - Switch it with `echo on|off > /sys/bus/pci/devices/0000:01:00.0/offload`; check it with the new `scripts/tests/octep-offload-quick.sh`.
 - New `scripts/sophos-stock/`: read-only capture scripts for a stock SFOS boot.
 - `install.sh` makes sure `/etc/resolv.conf` names an outside DNS server.
+- Firewall (added to `main` after the release was tagged): `install.sh` installs and enables `ufw` with two inbound rules, the management subnet on `enp2s0` and the first LAN subnet; everything else inbound, including the WAN, is blocked. See the README.
 - Known limits: 8 offloaded connections at a time; flows that pause early fall back to the host; only single TCP flows on 1 GbE ports tested.
 
 ## v1.04-alpha
