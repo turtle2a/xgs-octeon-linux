@@ -32,6 +32,16 @@
 | `xgs-hardening.sh start` / `stop` / `status` | Optional connection-tracking tuning and packet filtering. |
 | `xgs-ufw-admin.sh` | Optional: limits ssh and RDP to an admin subnet. Dry run unless `--apply`. |
 
+**Firewall (ufw).** `install.sh` installs and enables ufw with two inbound rules: the management
+subnet on `enp2s0`, and the first LAN subnet (`10.4.4.0/28`). Everything else inbound, including
+the WAN, is blocked by default. To change a rule:
+
+```sh
+sudo ufw status numbered                  # 1. list the rules with their numbers
+sudo ufw delete 5                         # 2. remove one (use the number shown)
+sudo ufw allow in from 192.168.50.0/24    # 3. add your own
+```
+
 ## `xgs/` - health and updates
 
 | Script | What it does |

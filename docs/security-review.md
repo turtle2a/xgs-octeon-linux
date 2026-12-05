@@ -47,7 +47,7 @@ Scope: only Medium and High findings are addressed (none are High). Low findings
 | 1 | Medium | Resolved | Fixed | Backup in `/var/lib/xgs` (0700), `cp -P`; injection-free |
 | 2 | Medium | Resolved | Fixed | Values validated before arithmetic; guard tested against `a[$(cmd)]` |
 | 3 | Medium | Low | Mitigated | Scoped MASQUERADE; `XGS-FWD` chain drops new WAN-initiated traffic to LAN/mgmt; LAN->mgmt block opt-in (`BLOCK_LAN_TO_MGMT=1`); conf values validated. Routing lines unchanged. Both NAT variants (repo, and a variant built from the older script deployed on the test host) pass the stub test |
-| 4 | Medium | Low | Fixed for new installs | Default is DHCP-only on LAN ports; `XGS_UFW_LAN_DHCP_ONLY=0` leaves it open for testing (the test host stays open) |
+| 4 | Medium | Low | Changed 5 Dec 2026 | The installer now installs and enables ufw with two rules: the management subnet on the management port, and the first LAN subnet (`10.4.4.0/28`). All other inbound, including the WAN, is blocked by ufw's default. Hosts on that LAN can reach every service on the router; `XGS_UFW_LAN_NETS=none` removes that |
 
 Live retest (deploy, reboot, offload verified ON first) is in CHANGELOG.md, Change S1-S11. The kernel module is untouched.
 

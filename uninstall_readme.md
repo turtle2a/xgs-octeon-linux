@@ -40,7 +40,9 @@ The script has no options.
 | `/etc/kea/kea-dhcp4.conf` | removed only if it is still the project's file |
 | `/etc/cron.d/xgs-auto-update` | removed |
 | `/usr/local/xgs/linux` | installed scripts and files removed |
-| `ufw` rules added by the installer for the `octep` ports | removed |
+| `ufw` LAN rule (`allow in from 10.4.4.0/28`), LAN-to-WAN route rules, and per-port rules of earlier releases | removed |
+| `ufw` itself, and the management rule on `enp2s0` | kept: ufw stays installed and enabled, so a remote session is not cut off |
+| `ufw` rules on the NPU's own link | kept (they only deny; remove with `sudo ufw status numbered` and `sudo ufw delete <number>`) |
 | NetworkManager profiles for the `octep` ports | removed |
 | files left by older installer versions | removed |
 

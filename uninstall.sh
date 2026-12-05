@@ -202,10 +202,15 @@ fi
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
 	for i in 0 2 3 4 5 6 7 8 9; do
 		ufw delete allow in on octep$i >/dev/null 2>&1 || true
+		ufw delete allow in on octep$i proto udp to any port 67 >/dev/null 2>&1 || true
 		ufw route delete allow in on octep$i out on octep1 >/dev/null 2>&1 || true
 	done
-	ufw delete allow in on enp2s0 >/dev/null 2>&1 || true
-	echo "xgs-linux-uninstall: removed the installer's ufw rules"
+	for net in ${XGS_UFW_LAN_NETS:-10.4.4.0/28}; do
+		case $net in *[!0-9./]*) continue ;; esac
+		ufw delete allow in from "$net" >/dev/null 2>&1 || true
+	done
+	# ufw stays enabled and the management rule stays, so an ssh session on enp2s0 is not cut off.
+	echo "xgs-linux-uninstall: removed the installer's LAN ufw rules; ufw stays enabled and the management rule on enp2s0 is kept (see: ufw status numbered)"
 fi
 
 # NetworkManager profiles for the octep ports hold the LAN router addresses and

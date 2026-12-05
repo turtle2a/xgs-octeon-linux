@@ -527,18 +527,65 @@ if [ "${XGS_SKIP_MICROCODE:-0}" != 1 ]; then
 	esac
 fi
 say "xgs-nat.service enabled: NAT/policy route out Port 2 (octep1) starts at boot"
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-	# Default: only DHCP (udp 67) is allowed in on the LAN octeps; allow SSH etc. per trusted host yourself,
-	# as docs/install-requirements.md describes. XGS_UFW_LAN_DHCP_ONLY=0 opens all inbound there (testing/assessment).
-	say "ufw is active: allowing DHCP on the LAN octeps and all inbound on the management port"
+# Firewall: ufw is installed and enabled here, and stays enabled at boot. Two basic inbound rules:
+# the management subnet on the management port, and the LAN subnets. Nothing is allowed in from
+# the WAN, so ufw's default (deny incoming, allow outgoing) covers it. Outbound needs no rules.
+#   XGS_UFW=0            leave the firewall alone (nothing installed or enabled)
+#   XGS_UFW_MGMT_NET=    management subnet (default: the subnet enp2s0 is on; enp2s0 is only read)
+#   XGS_UFW_LAN_NETS=    LAN subnets (default: the first LAN, 10.4.4.0/28; a list adds more; "none" adds no LAN rule)
+XGS_LAN_NETS_DEFAULT="10.4.4.0/28"
+ufw_active() { ufw status 2>/dev/null | grep -q '^Status: active'; }
+ufw_lan_rules() {
+	mgmt_net=${XGS_UFW_MGMT_NET:-$(ip -o -4 route show dev enp2s0 scope link 2>/dev/null | awk 'NR==1{print $1}')}
+	case $mgmt_net in
+	*[!0-9./]* | '')
+		# No address on the management port yet: allow the port itself, so a session on it is not cut off.
+		ufw allow in on enp2s0 >/dev/null && say "ufw: allow in on enp2s0 (its subnet is not known yet)" ;;
+	*)
+		# The subnet rule goes in before the open rule of earlier releases is removed, so a session is never cut off.
+		ufw allow in on enp2s0 from "$mgmt_net" >/dev/null && say "ufw: allow in on enp2s0 from $mgmt_net" &&
+			ufw delete allow in on enp2s0 >/dev/null 2>&1 || true ;;
+	esac
+	# Per-port rules written by earlier releases.
 	for i in 0 2 3 4 5 6 7 8 9; do
-		if [ "${XGS_UFW_LAN_DHCP_ONLY:-1}" = 1 ]; then
-			ufw allow in on octep$i proto udp to any port 67 >/dev/null && say "ufw: allow DHCP in on octep$i"
-		else
-			ufw allow in on octep$i >/dev/null && say "ufw: allow in on octep$i"
-		fi
+		ufw delete allow in on octep$i proto udp to any port 67 >/dev/null 2>&1 || true
+		ufw delete allow in on octep$i >/dev/null 2>&1 || true
 	done
-	ufw allow in on enp2s0 >/dev/null && say "ufw: allow in on enp2s0"
+	lan_nets=${XGS_UFW_LAN_NETS:-$XGS_LAN_NETS_DEFAULT}
+	[ "$lan_nets" != none ] || return 0
+	for net in $lan_nets; do
+		case $net in *[!0-9./]*) say "WARNING: ufw: skipping invalid LAN subnet $net"; continue ;; esac
+		ufw allow in from "$net" >/dev/null && say "ufw: allow in from $net"
+	done
+}
+if [ "${XGS_UFW:-1}" = 1 ]; then
+	if systemctl is-active --quiet firewalld 2>/dev/null; then
+		say "WARNING: firewalld is active; ufw is not installed or enabled next to it. Firewall rules are yours to set."
+	else
+		if ! command -v ufw >/dev/null 2>&1; then
+			say "installing ufw"
+			if [ "$PACKAGE_MANAGER_KIND" = apt ]; then
+				DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a "$PACKAGE_MANAGER" install -y \
+					--no-install-recommends \
+					-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+					ufw || say "WARNING: could not install ufw"
+			elif [ -n "$PACKAGE_MANAGER" ]; then
+				"$PACKAGE_MANAGER" install -y ufw || say "WARNING: could not install ufw"
+			else
+				say "WARNING: no package manager found; install ufw yourself and run the installer again"
+			fi
+		fi
+		if command -v ufw >/dev/null 2>&1 && ! ufw_active; then
+			# The allow rules go in first, so an ssh session on the management or a LAN port survives the enable.
+			ufw_lan_rules
+			ufw --force enable >/dev/null && say "ufw enabled (also at boot)"
+			systemctl enable --quiet ufw.service 2>/dev/null || true
+		fi
+	fi
+fi
+if command -v ufw >/dev/null 2>&1 && ufw_active; then
+	say "ufw is active: inbound allowed from the management subnet and the LAN subnet; the WAN is blocked by ufw's default"
+	ufw_lan_rules
 	# Forwarded LAN traffic: ufw's FORWARD policy is drop by default
 	if grep -q '^DEFAULT_FORWARD_POLICY="DROP"' /etc/default/ufw 2>/dev/null; then
 		for i in 0 2 3 4 5 6 7 8 9; do
@@ -578,7 +625,7 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: 
 	# The NPU's ssh private key must not be readable by other users (ssh also refuses it otherwise)
 	[ -f /etc/keys/mvmgt.x86 ] && chmod 600 /etc/keys/mvmgt.x86
 else
-	say "ufw not active: no firewall rules added"
+	say "WARNING: ufw is not active: the router's own services are not firewalled (forwarded traffic still is, by xgs-nat)"
 fi
 
 # Boot options from docs/boot-loader-requirements.md: missing ones are merged into /etc/default/grub

@@ -51,6 +51,7 @@ sudo sh /path/to/xgs-octeon-linux/install.sh
 
 - A supported OCTEON TX appliance and a Linux system using systemd.
 - Root access to install the driver and systemd units.
+- `ufw` as the firewall. The installer installs and enables it; see [Firewall (ufw)](#firewall-ufw).
 - Kernel development files matching the running kernel:
   - Fedora, RHEL, Rocky Linux, or AlmaLinux: `kernel-devel` for `uname -r`.
   - Debian or Linux Mint: `linux-headers` for `uname -r`.
@@ -96,6 +97,75 @@ If DHCP is not running on your LAN, configure the adapter address manually
 later from the console, along with the required UFW rules.
 
 
+
+## Firewall (ufw)
+
+`ufw` is part of the standard install. `install.sh` installs it if it is missing, adds the two
+basic rules below and enables it, so it is also on at every boot. If `firewalld` is active, the
+installer leaves the firewall alone and warns instead.
+
+Install it yourself first if you prefer; the installer does this when `ufw` is missing:
+
+```sh
+# Debian, Ubuntu, Linux Mint
+sudo apt-get update
+sudo apt-get install -y ufw
+
+# Fedora
+sudo dnf install -y ufw
+
+# RHEL, Rocky Linux, AlmaLinux (ufw comes from EPEL)
+sudo dnf install -y epel-release
+sudo dnf install -y ufw
+```
+
+Fedora and the RHEL family run `firewalld` by default. The installer does not run two firewalls:
+with `firewalld` active it leaves the firewall alone and warns. To use `ufw` there, run
+`sudo systemctl disable --now firewalld` first, then the installer.
+
+The two basic rules:
+
+```sh
+sudo ufw allow in on enp2s0 from 10.1.1.0/28   # management subnet, on the management port
+sudo ufw allow in from 10.4.4.0/28             # first LAN subnet
+```
+
+- The management subnet is the one `enp2s0` is on when the installer runs (the port is only
+  read, never configured). `10.1.1.0/28` is the test appliance's.
+- Inbound only. ufw blocks all other inbound by default, which includes the WAN port, and
+  allows outbound by default, so no other rules are needed.
+- Traffic forwarded from the LAN to the WAN is handled by `xgs-nat.service`.
+
+To change a rule, for example to allow a different subnet:
+
+```sh
+sudo ufw status numbered                  # 1. list the rules with their numbers
+sudo ufw delete 5                         # 2. remove one (use the number shown)
+sudo ufw allow in from 192.168.50.0/24    # 3. add your own
+```
+
+To tie a rule to one port, put `on <port>` after `in`, as in
+`sudo ufw allow in on enp2s0 from 192.168.50.0/24`. The changes last across reboots. Do not
+delete the rule your own session comes in on until its replacement is added.
+
+`sudo ufw disable` switches the firewall off until you run `sudo ufw enable`.
+
+Installer settings:
+
+| Setting | Effect |
+|---|---|
+| `XGS_UFW=0` | Do not install, enable or change ufw. |
+| `XGS_UFW_MGMT_NET=<subnet>` | Use this management subnet instead of the one read from `enp2s0`. |
+| `XGS_UFW_LAN_NETS="<subnet> ..."` | LAN subnets to allow instead of `10.4.4.0/28`; `none` adds no LAN rule. |
+
+Example, all nine LAN subnets:
+`sudo XGS_UFW_LAN_NETS="10.4.4.0/28 10.4.12.0/28 10.4.13.0/28 10.4.14.0/28 10.4.15.0/28 10.4.16.0/28 10.4.17.0/28 10.4.18.0/28 10.4.19.0/28" sh ./install.sh`
+
+On an upgrade, the installer removes the rules earlier releases added (one per `octep` port, and
+an open rule on `enp2s0`), after the management subnet rule is in place.
+
+`uninstall.sh` removes the LAN rule. It leaves ufw enabled and keeps the management rule, so a
+remote session is not cut off.
 
 ## Appliance BIOS Setting Requirements
 

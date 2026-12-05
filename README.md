@@ -177,9 +177,26 @@ The installer sets up the router functions automatically:
   `/etc/kea/kea-dhcp4.conf`) serves `.2`-`.9` on each LAN `/28`. A distro
   default config is kept as `/etc/kea/kea-dhcp4.conf.dist`. Static leases go
   in `/etc/kea/xgs-reservations.json`.
-- **Firewall:** if `ufw` is active, the installer allows inbound traffic on the
-  LAN octeps and `enp2s0`, and, when ufw forwards are dropped by default,
-  routes from each LAN octep to `octep1`. Without ufw nothing is added.
+- **Firewall:** `ufw` is installed and switched on by the installer, and stays on at
+  every boot, with two basic rules:
+
+  ```sh
+  sudo ufw allow in on enp2s0 from 10.1.1.0/28   # management subnet (read from enp2s0)
+  sudo ufw allow in from 10.4.4.0/28             # first LAN subnet
+  ```
+
+  All other inbound traffic, including the WAN port, is blocked by ufw's default, and
+  outbound is allowed. The NPU's own link accepts only the NPU's address.
+
+  To change a rule, for example to allow a different subnet:
+
+  ```sh
+  sudo ufw status numbered                  # 1. list the rules with their numbers
+  sudo ufw delete 5                         # 2. remove one (use the number shown)
+  sudo ufw allow in from 192.168.50.0/24    # 3. add your own
+  ```
+
+  More in [docs/install-requirements.md](docs/install-requirements.md#firewall-ufw).
 
 `octep1` (WAN) and the management port `enp2s0` are never reconfigured; set
 them up yourself (WAN via DHCP is typical). `enp2s0` is the out-of-band management port; see
