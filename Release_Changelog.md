@@ -4,7 +4,7 @@
 
 Newest entries first. Release-level changes only; development detail lives elsewhere.
 
-## v1.010-alpha
+## 1.0.1-alpha
 
 - NPU flow offload ("firewall acceleration") now forwards traffic on the XGS 2300, enabled at boot. Tested with a 30 s iperf3 flow over NAT: 5,194,812 of 5,194,889 packets went through the NPU with host CPU at 0% (7% with offload off).
 - Switch it with `echo on|off > /sys/bus/pci/devices/0000:01:00.0/offload`; check it with the new `scripts/tests/octep-offload-quick.sh`.
