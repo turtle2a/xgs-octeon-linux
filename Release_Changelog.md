@@ -6,13 +6,31 @@ Newest entries first. Release-level changes only; development detail lives elsew
 
 ## 1.0.1-alpha
 
-**To run this release** (on the appliance, in the cloned folder):
+**To run this release**, on the appliance. Pick one:
 
+Update an existing clone:
+
+    cd xgs-octeon-linux
     git pull
     sudo sh ./install.sh --replace-managed
     sudo reboot
 
-A new install: `git clone https://github.com/turtle2a/xgs-octeon-linux.git`, `cd xgs-octeon-linux`, `sudo sh ./install.sh`, then reboot. Offload is on after the reboot with nothing to set. To check it, run `sudo sh scripts/tests/octep-offload-quick.sh 30 3` and start a 30 s iperf3 from a LAN client when it prints READY; it should end with `VERDICT: PASS`.
+Or clone again:
+
+    git clone https://github.com/turtle2a/xgs-octeon-linux.git
+    cd xgs-octeon-linux
+    sudo sh ./install.sh --replace-managed
+    sudo reboot
+
+Or the update script, then the installer by hand (the script's own install step stops on files this release changes):
+
+    sudo ./xgs-repo-update.sh
+    sudo sh ./install.sh --replace-managed
+    sudo reboot
+
+Check after the reboot (start a 30 s iperf3 from a LAN client at READY; expect `VERDICT: PASS`):
+
+    sudo sh scripts/tests/octep-offload-quick.sh 30 3
 
 - NPU flow offload ("firewall acceleration") now forwards traffic on the XGS 2300, enabled at boot. Tested with a 30 s iperf3 flow over NAT: 5,194,812 of 5,194,889 packets went through the NPU with host CPU at 0% (7% with offload off).
 - Switch it with `echo on|off > /sys/bus/pci/devices/0000:01:00.0/offload`; check it with the new `scripts/tests/octep-offload-quick.sh`.
