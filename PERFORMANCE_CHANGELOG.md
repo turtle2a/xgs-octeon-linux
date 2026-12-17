@@ -6,5 +6,5 @@
 
 - Changes to boot loader ,module updates and improvements.
 
-- Offload Performance test scripts have been updated ,offloading is off during boot unless testing via scripts
-  until offloading full perforamance is commissioned and validated.
+- Offload Performance test scripts have been updated ,offloading is on during boot unless disabled during
+  testing via scripts.
