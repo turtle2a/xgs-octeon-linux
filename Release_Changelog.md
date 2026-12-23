@@ -28,6 +28,11 @@ Or the update script, then the installer by hand (the script's own install step 
     sudo sh ./install.sh --replace-managed
     sudo reboot
 
+**Ports after the installer:** `install.sh` always leaves the ports, NAT and addressing at the install default (Port 2 is the WAN on DHCP, the other ports are LAN ports). To keep your own port settings through an update, add `--keep-ports`:
+
+    sudo sh ./install.sh --replace-managed --keep-ports
+    sudo reboot
+
 Check after the reboot (start a 30 s iperf3 from a LAN client at READY; expect `VERDICT: PASS`):
 
     sudo sh scripts/tests/octep-offload-quick.sh 30 3
@@ -48,6 +53,17 @@ Check after the reboot (start a 30 s iperf3 from a LAN client at READY; expect `
 - `uninstall.sh` sets the port settings aside as `/etc/xgs-nat.conf.removed`, so an uninstall followed by an install starts with the default layout.
 - The automatic update (`xgs-repo-update.sh`) keeps your port settings.
 - New `scripts/nat/README.md` (also installed on the appliance), and a reset notice in the README and in `Network and Ports/Port Layout.md`.
+- `xgs-port.sh` commands (run with `sudo`, from `/usr/local/xgs/linux/scripts/nat/`; `<port>` is `Port1` to `Port10` or `octep0` to `octep9`):
+
+  | Command | Result |
+  | --- | --- |
+  | `xgs-port.sh status` | Each port: role, link, address, setting |
+  | `xgs-port.sh reset` | Back to the install default |
+  | `xgs-port.sh wan <port> dhcp` | That port is the WAN, on DHCP |
+  | `xgs-port.sh wan <port> <address/prefix> <gateway> [<dns>,<dns>]` | That port is the WAN, with a fixed address, gateway and DNS servers |
+  | `xgs-port.sh lan <port> <address/prefix>` | LAN port on its own subnet |
+  | `xgs-port.sh lan <port> default` | LAN port back on its project address |
+
 - Installer: says when packages are downloaded and need an internet connection, ends with a clear "INSTALL NOT COMPLETED" line and the step it stopped in if it cannot finish, and lists its warnings again at the end.
 - README: how to give the management port a stored address.
 
