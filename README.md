@@ -115,13 +115,41 @@ documented and accepted. Everything lives in the [`vulnerabilities/`](vulnerabil
    the other ports. NAT, DHCP and the firewall rules are set up by the
    installer; see [NAT, DHCP and firewall](#nat-dhcp-and-firewall).
 6. **Management port:** in Linux it is `enp2s0` or an equivalent name
-   (`ip -br link`). You will normally have given it an address when you set
-   up Linux; the installer never changes it. If it has none, or loses it at a
-   restart, store one with `nmcli` (your port's name and address):
+   (`ip -br link`). The installer never changes it. An address set in the
+   desktop network tool may not survive a restart. The usual cause is a
+   second NetworkManager profile for the port taking over at boot: keep one
+   profile only, see [Install Requirements](docs/install-requirements.md).
+   If the address still does not hold, set it at start-up yourself (your
+   port's name, address and mask in place of the examples); once the port is
+   up you can still change it in the desktop tool.
+
+   Debian and Linux Mint: put these two lines in `/etc/rc.local`. If the file
+   does not exist, create it with `#!/bin/sh` as its first line, then
+   `sudo chmod +x /etc/rc.local`.
 
    ```sh
-   sudo nmcli connection add type ethernet ifname enp2s0 con-name xgs-mgmt ipv4.method manual ipv4.addresses 10.1.1.14/28 802-3-ethernet.cloned-mac-address permanent
-   sudo nmcli connection up xgs-mgmt
+   ip addr replace 10.1.1.14/28 dev enp2s0
+   ip link set enp2s0 up
+   ```
+
+   Fedora and Red Hat type systems do not run `/etc/rc.local` by default. Use
+   a small service instead: save this as
+   `/etc/systemd/system/xgs-mgmt-addr.service`, then run
+   `sudo systemctl enable --now xgs-mgmt-addr.service`.
+
+   ```ini
+   [Unit]
+   Description=Management port address
+   After=network.target
+
+   [Service]
+   Type=oneshot
+   RemainAfterExit=yes
+   ExecStart=/usr/sbin/ip addr replace 10.1.1.14/28 dev enp2s0
+   ExecStart=/usr/sbin/ip link set enp2s0 up
+
+   [Install]
+   WantedBy=multi-user.target
    ```
 
    More in [Install Requirements](docs/install-requirements.md).

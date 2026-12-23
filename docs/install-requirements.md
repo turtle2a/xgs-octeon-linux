@@ -233,6 +233,11 @@ on the same switch as a LAN port. To list the profiles and delete a spare one:
     nmcli -f NAME,DEVICE connection show
     sudo nmcli connection delete "Wired connection 2"
 
+If the address still does not hold after a restart, set it at start-up
+instead (`/etc/rc.local` on Debian and Linux Mint, a small service on
+Fedora and Red Hat type systems): see step 6 of the installation in the
+[README](../README.md).
+
 The installer and its scripts never configure the management port. At the end
 of the install it only checks for an automatic profile there and prints a
 warning.
