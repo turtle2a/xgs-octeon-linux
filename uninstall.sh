@@ -59,7 +59,7 @@ for file in \
 	install.sh uninstall.sh \
 	modules-load.d/xgs-vfio.conf modprobe.d/xgs-octep.conf \
 	sysctl.d/90-xgs-octep-forwarding.conf kea/kea-dhcp4.conf \
-	scripts/nat/xgs-nat.sh scripts/nat/xgs-hardening.sh scripts/nat/xgs-ufw-admin.sh scripts/nat/xgs-lan.sh scripts/nat/nat-port4.sh scripts/nat/nat-off.sh scripts/nat/xgs-port.sh \
+	scripts/nat/xgs-nat.sh scripts/nat/xgs-hardening.sh scripts/nat/xgs-ufw-admin.sh scripts/nat/xgs-lan.sh scripts/nat/nat-port4.sh scripts/nat/nat-off.sh scripts/nat/xgs-port.sh scripts/nat/README.md \
 	scripts/xgs/xgs-auto-update.sh scripts/xgs/xgs-auto-update-ctl.sh cron/xgs-auto-update \
 	systemd/xgs-nat.service systemd/xgs-hardening.service \
 	octep/Makefile octep/octep.c octep/dkms.conf \
@@ -156,7 +156,7 @@ remove_if_unchanged "$SCRIPT_DIR/cron/xgs-auto-update" /etc/cron.d/xgs-auto-upda
 for f in xgs-auto-update.sh xgs-auto-update-ctl.sh; do
 	remove_if_unchanged "$SCRIPT_DIR/scripts/xgs/$f" "$XGS_ROOT/scripts/xgs/$f"
 done
-for f in xgs-nat.sh xgs-hardening.sh xgs-ufw-admin.sh xgs-lan.sh nat-port4.sh nat-off.sh xgs-port.sh; do
+for f in xgs-nat.sh xgs-hardening.sh xgs-ufw-admin.sh xgs-lan.sh nat-port4.sh nat-off.sh xgs-port.sh README.md; do
 	remove_if_unchanged "$SCRIPT_DIR/scripts/nat/$f" "$XGS_ROOT/scripts/nat/$f"
 done
 remove_if_unchanged "$SCRIPT_DIR/sysctl.d/90-xgs-octep-forwarding.conf" \
@@ -270,3 +270,9 @@ if [ -d /sys/module/octep ]; then
 	echo "xgs-linux-uninstall: OCTEP remains loaded for this boot; reboot to complete removal"
 fi
 echo "xgs-linux-uninstall: removed managed OCTEP files; installed OS packages and local data were left untouched"
+# The port settings go with the install: set aside, so the next install starts
+# with the default layout and nothing of yours is thrown away.
+if [ -e /etc/xgs-nat.conf ]; then
+	mv -f /etc/xgs-nat.conf /etc/xgs-nat.conf.removed &&
+		echo "xgs-linux-uninstall: your WAN port and address settings were set aside as /etc/xgs-nat.conf.removed; the next install starts with the default layout"
+fi

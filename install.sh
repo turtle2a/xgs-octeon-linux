@@ -96,11 +96,14 @@ run_timeout() {
 	fi
 }
 
-case ${1:-} in
-	"") ;;
+KEEP_PORTS=0
+for arg in "$@"; do
+	case $arg in
 	--replace-managed) REPLACE_MANAGED=1 ;;
-	*) fail "usage: $0 [--replace-managed]" ;;
-esac
+	--keep-ports) KEEP_PORTS=1 ;;
+	*) fail "usage: $0 [--replace-managed] [--keep-ports]" ;;
+	esac
+done
 
 require_command() {
 	command -v "$1" >/dev/null 2>&1 || fail "$1 is required"
@@ -237,6 +240,7 @@ if [ -z "$DESTDIR" ]; then
 	if [ "$PACKAGE_MANAGER_KIND" = apt ]; then
 		command -v dkms >/dev/null 2>&1 || set -- "$@" dkms
 		command -v iptables >/dev/null 2>&1 || set -- "$@" iptables
+		command -v conntrack >/dev/null 2>&1 || set -- "$@" conntrack
 		if ! command -v make >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1 ||
 		   ! command -v ld >/dev/null 2>&1; then
 			set -- "$@" build-essential
@@ -248,6 +252,7 @@ if [ -z "$DESTDIR" ]; then
 	else
 		command -v dkms >/dev/null 2>&1 || set -- "$@" dkms
 		command -v iptables >/dev/null 2>&1 || set -- "$@" iptables
+		command -v conntrack >/dev/null 2>&1 || set -- "$@" conntrack-tools
 		command -v make >/dev/null 2>&1 || set -- "$@" make
 		command -v gcc >/dev/null 2>&1 || set -- "$@" gcc
 		command -v ld >/dev/null 2>&1 || set -- "$@" binutils
@@ -344,11 +349,16 @@ install_unit "$NAT_SERVICE" "$XGS_ROOT/systemd/xgs-nat.service"
 install_unit "$SCRIPT_DIR/systemd/xgs-hardening.service" "$XGS_ROOT/systemd/xgs-hardening.service"
 install_data "$KEA_CONFIG" "$XGS_ROOT/kea/kea-dhcp4.conf"
 install_data "$SCRIPT_DIR/cron/xgs-auto-update" "$XGS_ROOT/cron/xgs-auto-update"
+# A first install starts with the default layout; an update of an existing
+# install keeps the port settings (see the check after the NAT service below).
+FIRST_INSTALL=0
+[ -e "$XGS_ROOT/scripts/nat/xgs-nat.sh" ] || FIRST_INSTALL=1
 install_script "$NAT_SCRIPT" "$XGS_ROOT/scripts/nat/xgs-nat.sh"
 install_script "$NAT_LAN_SCRIPT" "$XGS_ROOT/scripts/nat/xgs-lan.sh"
 install_script "$NAT_PORT4_SCRIPT" "$XGS_ROOT/scripts/nat/nat-port4.sh"
 install_script "$NAT_OFF_SCRIPT" "$XGS_ROOT/scripts/nat/nat-off.sh"
 install_script "$SCRIPT_DIR/scripts/nat/xgs-port.sh" "$XGS_ROOT/scripts/nat/xgs-port.sh"
+install_data "$SCRIPT_DIR/scripts/nat/README.md" "$XGS_ROOT/scripts/nat/README.md"
 install_script "$SCRIPT_DIR/scripts/nat/xgs-hardening.sh" "$XGS_ROOT/scripts/nat/xgs-hardening.sh"
 install_script "$SCRIPT_DIR/scripts/nat/xgs-ufw-admin.sh" "$XGS_ROOT/scripts/nat/xgs-ufw-admin.sh"
 install_script "$SCRIPT_DIR/scripts/xgs/xgs-auto-update.sh" "$XGS_ROOT/scripts/xgs/xgs-auto-update.sh"
@@ -557,6 +567,26 @@ if [ "${XGS_SKIP_MICROCODE:-0}" != 1 ]; then
 	esac
 fi
 say "xgs-nat.service enabled: NAT/policy route out Port 2 (octep1) starts at boot"
+# The installer leaves the ports, NAT and addressing at the default layout:
+# Port 2 is the WAN on DHCP, the other ports are LAN ports. --keep-ports keeps
+# the settings in /etc/xgs-nat.conf instead (the automatic update uses it).
+if [ -z "$DESTDIR" ]; then
+	if [ "$KEEP_PORTS" = 1 ]; then
+		if [ -r /etc/xgs-nat.conf ] &&
+		   grep -Eq '^(WAN|WAN_ADDR|GW|WAN_DNS|LAN_ADDR_octep[0-9])=' /etc/xgs-nat.conf; then
+			warn "--keep-ports: your port settings in /etc/xgs-nat.conf are kept and used: $(grep -E '^(WAN|WAN_ADDR|GW|WAN_DNS|LAN_ADDR_octep[0-9])=' /etc/xgs-nat.conf | tr '\n' ' '). For the default layout: sudo $XGS_ROOT/scripts/nat/xgs-port.sh reset"
+		fi
+	elif [ "$FIRST_INSTALL" = 0 ] && [ -e /sys/class/net/octep1 ] &&
+	     /bin/sh "$XGS_ROOT/scripts/nat/xgs-port.sh" reset; then
+		say "ports, NAT and addressing are at the install default (Port 2 is the WAN on DHCP, the other ports are LAN ports)"
+	else
+		rm -f /etc/xgs-nat-off
+		if [ -e /etc/xgs-nat.conf ]; then
+			mv -f /etc/xgs-nat.conf /etc/xgs-nat.conf.before-install &&
+				warn "earlier port settings were set aside as /etc/xgs-nat.conf.before-install; the default layout (Port 2 is the WAN on DHCP, the other ports are LAN ports) applies from the next restart of the appliance"
+		fi
+	fi
+fi
 # Firewall: ufw is installed and enabled here, and stays enabled at boot. Two basic inbound rules,
 # both by source subnet and not tied to a port name: the management subnet and the LAN subnets. Nothing is allowed in from
 # the WAN, so ufw's default (deny incoming, allow outgoing) covers it. Outbound needs no rules.

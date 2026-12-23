@@ -12,6 +12,8 @@
 #   sudo xgs-port.sh wan <port> <address/prefix> <gateway> [<dns>[,<dns>...]]
 #                                                    fixed address on the WAN; any port can be the WAN
 #   sudo xgs-port.sh wan <port> dhcp                 the WAN on DHCP
+#   sudo xgs-port.sh reset                           the install default: Port 2 is the WAN on
+#                                                    DHCP, every other port a normal LAN port
 # This only writes the settings into /etc/xgs-nat.conf (old file kept as .bak) and
 # restarts xgs-nat.service; xgs-lan.sh and xgs-nat.sh do the work and set the same
 # again at every start-up. The change is made at once: traffic is interrupted.
@@ -28,7 +30,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 die() { echo "xgs-port: $*" >&2; exit 1; }
 say() { echo "xgs-port: $*"; }
 usage() {
-	echo "usage: $0 status | lan <port> <address/prefix>|default|release|dhcp | wan <port> <address/prefix> <gateway> [<dns>[,<dns>...]] | wan <port> dhcp" >&2
+	echo "usage: $0 status | lan <port> <address/prefix>|default|release|dhcp | wan <port> <address/prefix> <gateway> [<dns>[,<dns>...]] | wan <port> dhcp | reset" >&2
 	exit 64
 }
 is_ipv4() {
@@ -127,6 +129,21 @@ old_wan_back() {	# old_wan_back <iface>: a port that stops being the WAN loses t
 	say "$1 ($(fascia "$1")) is no longer the WAN"
 }
 
+# After a change the appliance must be as it is after a start-up, with no restart needed:
+# the DHCP server listens on the ports as they are now (it is otherwise only restarted
+# once per boot), and connections the kernel still remembers do not keep their old path.
+after_change() {
+	for u in kea-dhcp4-server.service kea-dhcp4.service; do
+		systemctl try-restart "$u" >/dev/null 2>&1
+	done
+	if command -v conntrack >/dev/null 2>&1; then
+		conntrack -F >/dev/null 2>&1
+	else
+		say "note: the conntrack tool is not installed; a connection that was running during the change may need to be started again"
+	fi
+	return 0
+}
+
 conf_ok
 WAN_NOW=$(conf_get WAN "$DEF_WAN")
 case $WAN_NOW in *[!A-Za-z0-9_.-]* | '') WAN_NOW=$DEF_WAN ;; esac
@@ -180,7 +197,28 @@ lan)
 	fi
 	nat_stop
 	nat_start
+	after_change
 	say "applied"
+	;;
+reset)
+	[ "$#" -eq 1 ] || usage
+	[ "$(id -u)" = 0 ] || die "run as root"
+	for o in 0 2 3 4 5 6 7 8 9; do
+		[ -n "$(conf_get "LAN_ADDR_octep$o")" ] || continue
+		conf_set "LAN_ADDR_octep$o" ""
+		say "octep$o ($(fascia "octep$o")): back to the project address $(project_lan "octep$o")"
+	done
+	if [ -e /etc/xgs-nat-off ]; then
+		rm -f /etc/xgs-nat-off
+		say "NAT is switched on again (/etc/xgs-nat-off removed)"
+	fi
+	for u in kea-dhcp4-server.service kea-dhcp4.service; do
+		systemctl cat "$u" >/dev/null 2>&1 || continue
+		systemctl is-enabled --quiet "$u" 2>/dev/null && continue
+		systemctl enable --quiet --now "$u" 2>/dev/null && say "the LAN DHCP server is switched on again ($u)"
+	done
+	say "install default: Port 2 is the WAN on DHCP, every other port is a LAN port with DHCP served"
+	exec /bin/sh "$0" wan "$DEF_WAN" dhcp
 	;;
 wan)
 	[ "$#" -ge 3 ] || usage
@@ -208,12 +246,13 @@ wan)
 	else say "NOTICE: ufw is not active: the appliance's own services can be reached on the WAN port"
 	fi
 	if [ "$ADDR" = dhcp ]; then
-		say "$P ($(fascia "$P")) is the WAN, on DHCP; NAT follows when a lease arrives (up to 90 s)"
-		nat_start --no-block
+		say "$P ($(fascia "$P")) is the WAN, on DHCP; waiting for an address from the DHCP server (up to 90 s)"
+		nat_start
 	else
 		say "$P ($(fascia "$P")) is the WAN: $ADDR, gateway $GW${DNS:+, DNS $DNS}"
 		nat_start
 	fi
+	after_change
 	say "applied"
 	;;
 *) usage ;;

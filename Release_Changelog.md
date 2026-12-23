@@ -43,6 +43,7 @@ Check after the reboot (start a 30 s iperf3 from a LAN client at READY; expect `
 
 - `uninstall.sh` now removes the NetworkManager profiles of the `octep` ports, so no stored LAN addresses are left behind; `install.sh` sets them up again.
 - Fixed (manual) addresses with the new `scripts/nat/xgs-port.sh`: a LAN port on its own subnet (`lan <port> <address/prefix>`), NATed like the others, and released again with `lan <port> default`; a fixed address, gateway and DNS servers on the WAN (`wan <port> <address/prefix> <gateway> [<dns>]`), on Port 2 or any other port. Kept across restarts. Nothing changes for a system that does not use it.
+- Back to the install default in one step: run the installer again (`sudo sh ./install.sh --replace-managed`), or `sudo /usr/local/xgs/linux/scripts/nat/xgs-port.sh reset`. Port 2 is the WAN on DHCP again, the other ports are LAN ports on their project addresses, and NAT and the LAN DHCP server are switched on again if they were off. The installer now always does this; `--keep-ports` keeps your own port settings through an update, and the automatic update keeps them.
 - Installer: says when packages are downloaded and need an internet connection, ends with a clear "INSTALL NOT COMPLETED" line and the step it stopped in if it cannot finish, and lists its warnings again at the end.
 - README: how to give the management port a stored address.
 

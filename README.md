@@ -85,6 +85,11 @@ documented and accepted. Everything lives in the [`vulnerabilities/`](vulnerabil
    sudo sh ./install.sh
    ```
 
+   **The installer always leaves the ports, NAT and addressing at the
+   install default** (Port 2 is the WAN on DHCP, the other ports are LAN
+   ports). `--replace-managed` updates an existing install; add
+   `--keep-ports` to keep your own port settings through the update.
+
    The installer prints nine numbered steps with timestamps
    (`[3/9] compiling the OCTEP module ...`). The module compile, the DKMS
    build and the initramfs update are slow and can each take a minute or more;
@@ -277,26 +282,82 @@ Optional scripts in `/usr/local/xgs/linux/scripts/nat/` (run with `sudo`):
 To keep NAT off across reboots run `sudo touch /etc/xgs-nat-off`. Overrides
 (`WAN=`, `GW=`, `LAN_NETS=`, `MGMT_NET=`, `MGMT_IF=`) go in `/etc/xgs-nat.conf`.
 
-**Fixed (manual) addresses.** `sudo xgs-port.sh ...` in the same folder.
-Applied at once, kept across restarts. `<port>` is `octepN` or `PortN`.
+### Changing ports, NAT and DHCP
 
-| Command | Result |
-| --- | --- |
-| `status` | Lists the ports: role, link, address, setting. |
-| `lan <port> <address/prefix>` | LAN port on its own subnet, NATed like the others. A port that had that subnet is released. |
-| `lan <port> default` | Back to the project address and DHCP service (`release` or `dhcp` also work). |
-| `wan <port> <address/prefix> <gateway> [<dns>,<dns>]` | Fixed WAN address. Any port can be the WAN; the old WAN port goes back to normal. |
-| `wan <port> dhcp` | WAN on DHCP (`wan Port2 dhcp` is the install default). |
+After install, with nothing changed:
 
-Example: `sudo xgs-port.sh wan Port2 192.0.2.5/28 192.0.2.1 198.51.100.1` and
-`sudo xgs-port.sh lan Port7 192.168.50.1/28`.
+- **Port 2** is the WAN, on DHCP.
+- **Port 1 and Ports 3 to 10** are LAN ports, each on its own subnet, with
+  DHCP served.
+- Every LAN port is NATed out the WAN.
 
-- Kea only serves the project's subnets: clients on a LAN port with its own
-  subnet need fixed addresses.
-- `ufw` is not changed. The WAN stays behind its default deny. For clients on
-  a new LAN subnet to reach the appliance itself: `sudo ufw allow in from <subnet>`.
-- Use this and not the desktop network tool: the LAN ports are set again at
-  every start-up. The settings are stored in `/etc/xgs-nat.conf`.
+| Change | Script | Result |
+| --- | --- | --- |
+| Show the layout | `xgs-port.sh status` | Each port: role, link, address, setting |
+| Back to the install default | `xgs-port.sh reset` | Port 2 is the WAN on DHCP, all other ports are LAN ports |
+| Fixed address on the WAN | `xgs-port.sh wan <port> <address/prefix> <gateway> [<dns>,<dns>]` | WAN with that address, gateway and DNS servers |
+| Another port becomes the WAN | `xgs-port.sh wan <port> dhcp`, or with an address as above | NAT follows that port; the old WAN port is a LAN port again |
+| WAN on DHCP | `xgs-port.sh wan <port> dhcp` | Address from the upstream DHCP server |
+| LAN port on its own subnet | `xgs-port.sh lan <port> <address/prefix>` | That address on the port, NATed like the others |
+| LAN port back to normal | `xgs-port.sh lan <port> default` | Project address again, DHCP served |
+| NAT off | `nat-off.sh`, and `sudo touch /etc/xgs-nat-off` to keep it off | No LAN port is NATed |
+| LAN DHCP server off | `sudo systemctl disable --now kea-dhcp4-server` | LAN hosts need their own addresses |
+
+> [!CAUTION]
+> 🔴 **RESET THE PORTS, NAT AND ADDRESSING TO THE INSTALL DEFAULT** 🔴
+>
+> **Either run the installer again from the project folder:**
+>
+> ```
+> sudo sh ./install.sh --replace-managed
+> sudo reboot
+> ```
+>
+> **or run the port script:**
+>
+> ```
+> sudo /usr/local/xgs/linux/scripts/nat/xgs-port.sh reset
+> ```
+>
+> **Result: Port 2 is the WAN on DHCP. Port 1 and Ports 3 to 10 are LAN ports
+> on their project addresses, with DHCP served and NAT out the WAN. NAT and
+> the LAN DHCP server are switched on again if they were off. The port script
+> needs no restart of the appliance; the installer always asks for one.**
+>
+> **The installer always does this. To update and keep your own port
+> settings, add `--keep-ports`: `sudo sh ./install.sh --replace-managed
+> --keep-ports`. The automatic update keeps them.**
+
+`<port>` is the faceplate name (`Port1` to `Port10`) or the Linux name
+(`octep0` to `octep9`). The scripts are in `/usr/local/xgs/linux/scripts/nat/`;
+run them with `sudo`. A change is made at once and kept across restarts. The
+current layout is shown by:
+
+    sudo /usr/local/xgs/linux/scripts/nat/xgs-port.sh status
+
+**Good to know**
+
+- A change takes effect at once; no restart of the appliance is needed. A
+  client that had an address from before may have to renew it: unplug its
+  cable and plug it in again.
+- **A WAN with no DHCP server upstream needs a fixed address.** Without one
+  NAT has no gateway and no LAN port reaches the internet.
+- **A new install always starts with the default layout.** The settings are
+  stored in `/etc/xgs-nat.conf`; `uninstall.sh` sets that file aside as
+  `/etc/xgs-nat.conf.removed`, and a first install sets a leftover one aside
+  as `/etc/xgs-nat.conf.before-install`. Running the installer again also gives the default layout, unless
+  `--keep-ports` is added. The automatic update keeps your settings.
+- Do not give a LAN port a subnet that the WAN network uses.
+- The Kea DHCP server only serves the project's subnets: clients on a LAN
+  port with its own subnet need fixed addresses.
+- `ufw` is not changed. For clients on a new LAN subnet to reach the
+  appliance itself: `sudo ufw allow in from <subnet>`.
+- Use these scripts and not the desktop network tool: the LAN ports are set
+  again at every start-up.
+
+The same table, with the other files in that folder, is in
+[scripts/nat/README.md](scripts/nat/README.md), installed on the appliance as
+`/usr/local/xgs/linux/scripts/nat/README.md`.
 
 ### Changing the DNS servers for LAN hosts
 

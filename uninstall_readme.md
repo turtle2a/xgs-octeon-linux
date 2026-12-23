@@ -44,6 +44,7 @@ The script has no options.
 | `ufw` itself, and the management subnet rule | kept: ufw stays installed and enabled, so a remote session is not cut off |
 | `ufw` rules on the NPU's own link | kept (they only deny; remove with `sudo ufw status numbered` and `sudo ufw delete <number>`) |
 | NetworkManager profiles for the `octep` ports | removed |
+| `/etc/xgs-nat.conf` (your WAN port and address settings) | set aside as `/etc/xgs-nat.conf.removed`, so the next install starts with the default layout |
 | files left by older installer versions | removed |
 
 ## What is kept

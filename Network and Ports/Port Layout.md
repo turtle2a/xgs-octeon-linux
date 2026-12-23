@@ -54,15 +54,54 @@ internet as your only protection.
 | NAT off across reboots | the file `/etc/xgs-nat-off` |
 | WAN port (Port 2) and MGMT port | set by you, in your system's own network tool |
 
-## After the optional scripts
+## Changing the layout
 
-In `/usr/local/xgs/linux/scripts/nat/`, run with `sudo`:
+After the installation script, with nothing changed: Port 2 is the WAN on
+DHCP; Port 1 and Ports 3 to 10 are LAN ports, each on its own subnet with
+DHCP served; every LAN port is NATed out the WAN. A new install always
+starts like this.
 
-| Script | Result |
-| --- | --- |
-| `xgs-nat.sh start` | Default: LAN and management network out of Port 2 (`octep1`) |
-| `nat-port4.sh` | The same, but out of Port 4 (`octep3`) |
-| `nat-off.sh` | No NAT |
-| `xgs-nat.sh stop` | NAT and the policy routes removed |
+| Change | Script | Result |
+| --- | --- | --- |
+| Show the layout | `xgs-port.sh status` | Each port: role, link, address, setting |
+| Back to the install default | `xgs-port.sh reset` | Port 2 is the WAN on DHCP, all other ports are LAN ports |
+| Fixed address on the WAN | `xgs-port.sh wan <port> <address/prefix> <gateway> [<dns>,<dns>]` | WAN with that address, gateway and DNS servers |
+| Another port becomes the WAN | `xgs-port.sh wan <port> dhcp`, or with an address as above | NAT follows that port; the old WAN port is a LAN port again |
+| LAN port on its own subnet | `xgs-port.sh lan <port> <address/prefix>` | That address on the port, NATed like the others |
+| LAN port back to normal | `xgs-port.sh lan <port> default` | Project address again, DHCP served |
+| NAT off | `nat-off.sh`, and `sudo touch /etc/xgs-nat-off` to keep it off | No LAN port is NATed |
+| LAN DHCP server off | `sudo systemctl disable --now kea-dhcp4-server` | LAN hosts need their own addresses |
+
+> [!CAUTION]
+> 🔴 **RESET THE PORTS, NAT AND ADDRESSING TO THE INSTALL DEFAULT** 🔴
+>
+> **Either run the installer again from the project folder:**
+>
+> ```
+> sudo sh ./install.sh --replace-managed
+> sudo reboot
+> ```
+>
+> **or run the port script:**
+>
+> ```
+> sudo /usr/local/xgs/linux/scripts/nat/xgs-port.sh reset
+> ```
+>
+> **Result: Port 2 is the WAN on DHCP. Port 1 and Ports 3 to 10 are LAN ports
+> on their project addresses, with DHCP served and NAT out the WAN. NAT and
+> the LAN DHCP server are switched on again if they were off. The port script
+> needs no restart of the appliance; the installer always asks for one.**
+>
+> **The installer always does this. To update and keep your own port
+> settings, add `--keep-ports`: `sudo sh ./install.sh --replace-managed
+> --keep-ports`. The automatic update keeps them.**
+
+`<port>` is the faceplate name (`Port1` to `Port10`) or the Linux name
+(`octep0` to `octep9`). The scripts are in `/usr/local/xgs/linux/scripts/nat/`;
+run them with `sudo`. A change is made at once, with no restart, and is kept
+across restarts. The current layout is shown by:
+
+    sudo /usr/local/xgs/linux/scripts/nat/xgs-port.sh status
 
 More in the [README](../README.md#nat-dhcp-and-firewall).

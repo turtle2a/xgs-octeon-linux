@@ -85,7 +85,7 @@ fi
 if [ "$install_relevant" -eq 1 ]; then
 	echo "xgs-repo-update: install-relevant files changed, running install.sh"
 	if [ "$(id -u)" -eq 0 ]; then
-		./install.sh
+		./install.sh --keep-ports
 	else
 		echo "xgs-repo-update: need root to run install.sh (re-run this script with sudo)" >&2
 		exit 1
