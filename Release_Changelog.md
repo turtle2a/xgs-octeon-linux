@@ -37,14 +37,14 @@ Check after the reboot (start a 30 s iperf3 from a LAN client at READY; expect `
 - New `scripts/sophos-stock/`: read-only capture scripts for a stock SFOS boot.
 - `install.sh` makes sure `/etc/resolv.conf` names an outside DNS server.
 - Firewall (added to `main` after the release was tagged): `install.sh` installs and enables `ufw` with two inbound rules, the management subnet and the first LAN subnet; everything else inbound, including the WAN, is blocked. See the README.
-- Fix (added to `main` after the release was tagged): Fixed (manual) addresses with the new `scripts/nat/xgs-port.sh`: a LAN port on its own subnet (`lan <port> <address/prefix>`), NATed like the others, and released again with `lan <port> default`; a fixed address, gateway and DNS servers on the WAN (`wan <port> <address/prefix> <gateway> [<dns>]`), on Port 2 or any other port. Kept across restarts. Nothing changes for a system that does not use it.
-- Fix (added to `main` after the release was tagged): Installer: says when packages are downloaded and need an internet connection, ends with a clear "INSTALL NOT COMPLETED" line and the step it stopped in if it cannot finish, and lists its warnings again at the end.
-- Fix (added to `main` after the release was tagged): README: how to give the management port a stored address.
 - Known limits: 8 offloaded connections at a time; flows that pause early fall back to the host; only single TCP flows on 1 GbE ports tested.
 
 ## v1.04-alpha
 
 - `uninstall.sh` now removes the NetworkManager profiles of the `octep` ports, so no stored LAN addresses are left behind; `install.sh` sets them up again.
+- Fixed (manual) addresses with the new `scripts/nat/xgs-port.sh`: a LAN port on its own subnet (`lan <port> <address/prefix>`), NATed like the others, and released again with `lan <port> default`; a fixed address, gateway and DNS servers on the WAN (`wan <port> <address/prefix> <gateway> [<dns>]`), on Port 2 or any other port. Kept across restarts. Nothing changes for a system that does not use it.
+- Installer: says when packages are downloaded and need an internet connection, ends with a clear "INSTALL NOT COMPLETED" line and the step it stopped in if it cannot finish, and lists its warnings again at the end.
+- README: how to give the management port a stored address.
 
 ## v1.03-alpha
 
