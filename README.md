@@ -188,11 +188,20 @@ cd "$HOME/xgs-test" && sudo sh ./install.sh
 
 ## Uninstall
 
-From a local console, run:
+From a local console, in the project folder (your clone):
 
 ```sh
-sudo /usr/local/xgs/linux/uninstall.sh
+cd xgs-octeon-linux
+sudo sh ./uninstall.sh
 ```
+
+If you changed installed files by hand or updated since installing, run
+`git pull` there first, so the folder matches what is installed.
+
+**Run it from the project folder.** On a system installed before 23 Dec 2026,
+`/usr/local/xgs/linux/uninstall.sh` stops with "managed reference file is
+missing"; on a system installed with the current installer it works too. More
+in [uninstall_readme.md](uninstall_readme.md).
 
 The script stops and disables this installer's systemd units and removes its
 OCTEP DKMS registration across kernels. It removes installed files only when
