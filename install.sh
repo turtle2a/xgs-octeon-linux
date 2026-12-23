@@ -52,9 +52,35 @@ say() {
 	echo "xgs-linux-install: $*"
 }
 
+# A warning is shown when it happens and listed again at the end.
+WARNINGS=
+warn() {
+	echo "xgs-linux-install: WARNING: $*" >&2
+	WARNINGS="$WARNINGS
+  - $*"
+}
+
+# Any stop before the end says so, and where: the scroll above it can be long.
+STEP_TITLE=
+on_exit() {
+	rc=$?
+	[ -z "${BUILD_DIR:-}" ] || rm -rf "$BUILD_DIR"
+	if [ "$rc" -ne 0 ]; then
+		echo "" >&2
+		if [ "$STEP_NO" = 0 ]; then
+			echo "xgs-linux-install: *** INSTALL NOT COMPLETED: stopped before the first step ***" >&2
+		else
+			echo "xgs-linux-install: *** INSTALL NOT COMPLETED: stopped in step $STEP_NO of $STEP_TOTAL ($STEP_TITLE) ***" >&2
+		fi
+		echo "xgs-linux-install: the steps after it were not done. Fix the error shown above and run the installer again." >&2
+	fi
+}
+trap on_exit EXIT
+
 # Visible progress: every phase announces itself before it can block.
 step() {
 	STEP_NO=$((STEP_NO + 1))
+	STEP_TITLE=$*
 	echo ""
 	echo "xgs-linux-install: [$STEP_NO/$STEP_TOTAL] $* ($(date +%H:%M:%S))"
 }
@@ -234,14 +260,15 @@ if [ -z "$DESTDIR" ]; then
 		[ -n "$PACKAGE_MANAGER" ] ||
 			fail "dnf, yum, or apt-get is required to install missing kernel-module build tools: $*"
 		step "installing required packages: $*"
+		say "these are downloaded with $PACKAGE_MANAGER_KIND: an internet connection is needed"
 		if [ "$PACKAGE_MANAGER_KIND" = apt ]; then
 			DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a "$PACKAGE_MANAGER" install -y \
 				--no-install-recommends \
 				-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" ||
-				fail "could not install the required packages: $*"
+				fail "could not download or install the required packages: $*. Check the internet connection (the package manager's messages are above)"
 		else
 			"$PACKAGE_MANAGER" install -y "$@" ||
-				fail "could not install the required packages: $*"
+				fail "could not download or install the required packages: $*. Check the internet connection (the package manager's messages are above)"
 		fi
 	else
 		step "required packages"
@@ -259,10 +286,6 @@ done
 [ -f "$KDIR/Makefile" ] || fail "kernel build tree not found: $KDIR"
 
 BUILD_DIR=$(mktemp -d "${TMPDIR:-/tmp}/xgs-octep.XXXXXX")
-cleanup() {
-	rm -rf "$BUILD_DIR"
-}
-trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 step "compiling the OCTEP module against $KDIR (about 1 minute)"
@@ -423,15 +446,15 @@ if ! systemctl cat kea-dhcp4.service >/dev/null 2>&1 &&
 	else
 		kea_pkg=kea
 	fi
-	say "installing $kea_pkg"
+	say "downloading and installing $kea_pkg (an internet connection is needed)"
 	if [ "$PACKAGE_MANAGER_KIND" = apt ]; then
 		DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a "$PACKAGE_MANAGER" install -y \
 			--no-install-recommends \
 			-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-			"$kea_pkg" || say "WARNING: could not install $kea_pkg; LAN ports will not serve DHCP"
+			"$kea_pkg" || warn "could not download or install $kea_pkg (no internet connection?); LAN ports will not serve DHCP"
 	else
 		"$PACKAGE_MANAGER" install -y "$kea_pkg" ||
-			say "WARNING: could not install $kea_pkg; LAN ports will not serve DHCP"
+			warn "could not download or install $kea_pkg (no internet connection?); LAN ports will not serve DHCP"
 	fi
 fi
 kea_unit=
@@ -456,9 +479,9 @@ if [ -n "$kea_unit" ]; then
 	systemctl enable --quiet "$kea_unit"
 	say "starting $kea_unit (up to 60 s)"
 	run_timeout 60 systemctl restart "$kea_unit" ||
-		say "WARNING: $kea_unit did not start now (LAN ports appear after bring-up); check: journalctl -u $kea_unit"
+		warn "$kea_unit did not start now (LAN ports appear after bring-up); check: journalctl -u $kea_unit"
 else
-	say "WARNING: no Kea service found; LAN ports will not serve DHCP"
+	warn "no Kea service found; LAN ports will not serve DHCP"
 fi
 
 step "NAT and firewall (ufw)"
@@ -553,7 +576,7 @@ ufw_mgmt_nets() {
 UFW_MGMT_OK=0
 ufw_lan_rules() {
 	for mgmt_net in $(ufw_mgmt_nets); do
-		case $mgmt_net in *[!0-9./]*) say "WARNING: ufw: skipping invalid management subnet $mgmt_net"; continue ;; esac
+		case $mgmt_net in *[!0-9./]*) warn "ufw: skipping invalid management subnet $mgmt_net"; continue ;; esac
 		# The subnet rule goes in before the rules of earlier releases are removed, so a session is never cut off.
 		if ufw allow in from "$mgmt_net" >/dev/null; then
 			say "ufw: allow in from $mgmt_net (management subnet)"
@@ -564,7 +587,7 @@ ufw_lan_rules() {
 	if [ "$UFW_MGMT_OK" = 1 ]; then
 		ufw delete allow in on enp2s0 >/dev/null 2>&1 || true
 	else
-		say "WARNING: ufw: no management subnet found (no non-NPU port has an address); set XGS_UFW_MGMT_NET=<subnet> and run the installer again"
+		warn "ufw: no management subnet found (no non-NPU port has an address); set XGS_UFW_MGMT_NET=<subnet> and run the installer again"
 	fi
 	# Per-port rules written by earlier releases.
 	for i in 0 2 3 4 5 6 7 8 9; do
@@ -574,13 +597,13 @@ ufw_lan_rules() {
 	lan_nets=${XGS_UFW_LAN_NETS:-$XGS_LAN_NETS_DEFAULT}
 	[ "$lan_nets" != none ] || return 0
 	for net in $lan_nets; do
-		case $net in *[!0-9./]*) say "WARNING: ufw: skipping invalid LAN subnet $net"; continue ;; esac
+		case $net in *[!0-9./]*) warn "ufw: skipping invalid LAN subnet $net"; continue ;; esac
 		ufw allow in from "$net" >/dev/null && say "ufw: allow in from $net"
 	done
 }
 if [ "${XGS_UFW:-1}" = 1 ]; then
 	if systemctl is-active --quiet firewalld 2>/dev/null; then
-		say "WARNING: firewalld is active; ufw is not installed or enabled next to it. Firewall rules are yours to set."
+		warn "firewalld is active; ufw is not installed or enabled next to it. Firewall rules are yours to set."
 	else
 		if ! command -v ufw >/dev/null 2>&1; then
 			say "installing ufw"
@@ -588,11 +611,11 @@ if [ "${XGS_UFW:-1}" = 1 ]; then
 				DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a "$PACKAGE_MANAGER" install -y \
 					--no-install-recommends \
 					-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-					ufw || say "WARNING: could not install ufw"
+					ufw || warn "could not install ufw"
 			elif [ -n "$PACKAGE_MANAGER" ]; then
-				"$PACKAGE_MANAGER" install -y ufw || say "WARNING: could not install ufw"
+				"$PACKAGE_MANAGER" install -y ufw || warn "could not install ufw"
 			else
-				say "WARNING: no package manager found; install ufw yourself and run the installer again"
+				warn "no package manager found; install ufw yourself and run the installer again"
 			fi
 		fi
 		if command -v ufw >/dev/null 2>&1 && ! ufw_active; then
@@ -602,7 +625,7 @@ if [ "${XGS_UFW:-1}" = 1 ]; then
 				ufw --force enable >/dev/null && say "ufw enabled (also at boot)"
 				systemctl enable --quiet ufw.service 2>/dev/null || true
 			else
-				say "WARNING: ufw NOT enabled: without a management rule it could lock you out. Set XGS_UFW_MGMT_NET=<subnet>, or XGS_UFW_FORCE=1 to enable anyway"
+				warn "ufw NOT enabled: without a management rule it could lock you out. Set XGS_UFW_MGMT_NET=<subnet>, or XGS_UFW_FORCE=1 to enable anyway"
 			fi
 		fi
 	fi
@@ -649,7 +672,7 @@ if command -v ufw >/dev/null 2>&1 && ufw_active; then
 	# The NPU's ssh private key must not be readable by other users (ssh also refuses it otherwise)
 	[ -f /etc/keys/mvmgt.x86 ] && chmod 600 /etc/keys/mvmgt.x86
 else
-	say "WARNING: ufw is not active: the router's own services are not firewalled (forwarded traffic still is, by xgs-nat)"
+	warn "ufw is not active: the router's own services are not firewalled (forwarded traffic still is, by xgs-nat)"
 fi
 
 # Boot options from docs/boot-loader-requirements.md: missing ones are merged into /etc/default/grub
@@ -694,7 +717,7 @@ if [ -z "$DESTDIR" ] && [ -d "/sys/class/net/$mgmt_if" ] && command -v nmcli >/d
 		[ "$(nmcli -g connection.autoconnect connection show "$mgmt_uuid" 2>/dev/null)" = yes ] || continue
 		mgmt_name=$(nmcli -g connection.id connection show "$mgmt_uuid" 2>/dev/null)
 		echo ""
-		echo "xgs-linux-install: WARNING: management port $mgmt_if has an automatic (DHCP) profile: '$mgmt_name'"
+		warn "management port $mgmt_if has an automatic (DHCP) profile: '$mgmt_name'"
 		echo "xgs-linux-install: it can replace the fixed address of $mgmt_if after a reboot and cut off management access."
 		echo "xgs-linux-install: if $mgmt_if should keep a fixed address, delete it yourself: sudo nmcli connection delete uuid $mgmt_uuid"
 	done
@@ -721,6 +744,10 @@ if [ -z "$DESTDIR" ]; then
 			echo "xgs-linux-install: and remove any DNS override under /etc/NetworkManager/conf.d/ ([global-dns-domain-*] or a dns= line)."
 		fi
 	fi
+fi
+if [ -n "$WARNINGS" ]; then
+	echo ""
+	echo "xgs-linux-install: finished with warnings:$WARNINGS"
 fi
 if [ -z "$DESTDIR" ]; then
 	echo ""
