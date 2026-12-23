@@ -288,6 +288,18 @@ configure_wan_fixed() {
 		log "$WAN: active profile $wan_uuid is not bound to $WAN; left unchanged"
 		wan_uuid=
 	fi
+	# No active profile (for example a DHCP profile still waiting): use the profile
+	# already stored for this port when there is exactly one, so the port does not
+	# end up with two profiles that compete at start-up.
+	if [ -z "$wan_uuid" ]; then
+		wan_found=0
+		for candidate_uuid in $(nmcli -g UUID connection show 2>/dev/null); do
+			[ "$(nmcli -g connection.interface-name connection show "$candidate_uuid" 2>/dev/null || true)" = "$WAN" ] || continue
+			wan_found=$((wan_found + 1))
+			wan_uuid=$candidate_uuid
+		done
+		[ "$wan_found" -eq 1 ] || wan_uuid=
+	fi
 	[ -n "$wan_uuid" ] ||
 		wan_uuid=$(nmcli -g connection.uuid connection show "xgs-$WAN-wan" 2>/dev/null || true)
 	case $wan_uuid in
