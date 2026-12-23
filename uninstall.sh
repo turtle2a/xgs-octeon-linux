@@ -73,7 +73,7 @@ for file in \
 	systemd/xgs-octep-sdp-status.service \
 	systemd/xgs-octep-sdp-status.timer; do
 	[ -f "$SCRIPT_DIR/$file" ] ||
-		fail "managed reference file is missing: $SCRIPT_DIR/$file"
+		fail "managed reference file is missing: $SCRIPT_DIR/$file. Run uninstall.sh from the project folder (your clone) instead, or run its install.sh first"
 done
 
 echo "xgs-linux-uninstall: stopping and disabling OCTEP and NPU health units"
@@ -253,6 +253,12 @@ remove_empty_dir "$XGS_ROOT/scripts/npuctl"
 remove_empty_dir "$XGS_ROOT/scripts/nat"
 remove_empty_dir "$XGS_ROOT/sysctl.d"
 remove_empty_dir "$XGS_ROOT/scripts"
+remove_if_unchanged "$SCRIPT_DIR/systemd/xgs-nat.service" "$XGS_ROOT/systemd/xgs-nat.service"
+remove_if_unchanged "$SCRIPT_DIR/systemd/xgs-hardening.service" "$XGS_ROOT/systemd/xgs-hardening.service"
+remove_if_unchanged "$SCRIPT_DIR/kea/kea-dhcp4.conf" "$XGS_ROOT/kea/kea-dhcp4.conf"
+remove_if_unchanged "$SCRIPT_DIR/cron/xgs-auto-update" "$XGS_ROOT/cron/xgs-auto-update"
+remove_empty_dir "$XGS_ROOT/kea"
+remove_empty_dir "$XGS_ROOT/cron"
 remove_empty_dir "$XGS_ROOT/systemd"
 remove_empty_dir "$XGS_ROOT"
 if [ -d "$XGS_ROOT" ]; then

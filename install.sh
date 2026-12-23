@@ -338,6 +338,12 @@ install_unit "$OCTEP_SDP_STATUS_SERVICE" \
 	"$XGS_ROOT/systemd/xgs-octep-sdp-status.service"
 install_unit "$OCTEP_SDP_STATUS_TIMER" \
 	"$XGS_ROOT/systemd/xgs-octep-sdp-status.timer"
+# Reference copies the uninstaller compares against: with these in place the
+# installed uninstall.sh works on its own, without the project folder.
+install_unit "$NAT_SERVICE" "$XGS_ROOT/systemd/xgs-nat.service"
+install_unit "$SCRIPT_DIR/systemd/xgs-hardening.service" "$XGS_ROOT/systemd/xgs-hardening.service"
+install_data "$KEA_CONFIG" "$XGS_ROOT/kea/kea-dhcp4.conf"
+install_data "$SCRIPT_DIR/cron/xgs-auto-update" "$XGS_ROOT/cron/xgs-auto-update"
 install_script "$NAT_SCRIPT" "$XGS_ROOT/scripts/nat/xgs-nat.sh"
 install_script "$NAT_LAN_SCRIPT" "$XGS_ROOT/scripts/nat/xgs-lan.sh"
 install_script "$NAT_PORT4_SCRIPT" "$XGS_ROOT/scripts/nat/nat-port4.sh"
