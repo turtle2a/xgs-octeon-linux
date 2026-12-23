@@ -71,10 +71,12 @@ documented and accepted. Everything lives in the [`vulnerabilities/`](vulnerabil
    installs `dkms`, build tools, `kmod`, `iptables` and the Kea DHCP server
    (`kea-dhcp4-server` on Debian/Mint, `kea` on Fedora) if they are missing; it
    never installs or upgrades the kernel.
+
 2. **Configure the boot loader** (PCI bus and serial console settings):
    [Boot Loader Requirements](docs/boot-loader-requirements.md). `install.sh`
    merges any missing options into `/etc/default/grub` (backup first;
    `XGS_BOOT_EDIT=0` skips), so this is only needed before moving a donor disk.
+
 3. **Clone and install:**
 
    ```sh
@@ -99,6 +101,7 @@ documented and accepted. Everything lives in the [`vulnerabilities/`](vulnerabil
    those need vendor drivers that are not in this project. `sudo sh ./install.sh
    --allow-untested-platform` continues anyway; that is untested and the NPU
    ports will not appear.
+
 4. **Reboot**, then verify:
 
    ```sh
@@ -111,46 +114,49 @@ documented and accepted. Everything lives in the [`vulnerabilities/`](vulnerabil
    (`octep0` through `octep9`). Physical port N maps to `octep(N-1)`. Test
    copper links separately. SFP cage operation and hardware acceleration are
    not verified by this startup test.
+
 5. **Router use:** plug the WAN into faceplate Port 2 and the LAN clients into
    the other ports. NAT, DHCP and the firewall rules are set up by the
    installer; see [NAT, DHCP and firewall](#nat-dhcp-and-firewall).
-6. **Management port:** in Linux it is `enp2s0` or an equivalent name
-   (`ip -br link`). The installer never changes it. An address set in the
-   desktop network tool may not survive a restart. The usual cause is a
-   second NetworkManager profile for the port taking over at boot: keep one
-   profile only, see [Install Requirements](docs/install-requirements.md).
-   If the address still does not hold, set it at start-up yourself (your
-   port's name, address and mask in place of the examples); once the port is
-   up you can still change it in the desktop tool.
 
-   Debian and Linux Mint: put these two lines in `/etc/rc.local`. If the file
-   does not exist, create it with `#!/bin/sh` as its first line, then
-   `sudo chmod +x /etc/rc.local`.
+6. **Management port** (`enp2s0` or an equivalent name; `ip -br link` lists
+   them). The installer never changes it.
 
-   ```sh
-   ip addr replace 10.1.1.14/28 dev enp2s0
-   ip link set enp2s0 up
-   ```
+   **WARNING: an address set in the desktop network tool may not survive a
+   restart. SSH and remote desktop are then unreachable.**
 
-   Fedora and Red Hat type systems do not run `/etc/rc.local` by default. Use
-   a small service instead: save this as
-   `/etc/systemd/system/xgs-mgmt-addr.service`, then run
-   `sudo systemctl enable --now xgs-mgmt-addr.service`.
+   **First:** keep one NetworkManager profile only for this port.
 
-   ```ini
-   [Unit]
-   Description=Management port address
-   After=network.target
+   **If the address still does not hold:** set it at start-up, with your
+   port's name, address and mask.
 
-   [Service]
-   Type=oneshot
-   RemainAfterExit=yes
-   ExecStart=/usr/sbin/ip addr replace 10.1.1.14/28 dev enp2s0
-   ExecStart=/usr/sbin/ip link set enp2s0 up
+   - **Debian, Linux Mint:** in `/etc/rc.local` (first line `#!/bin/sh`, then
+     `sudo chmod +x /etc/rc.local`):
 
-   [Install]
-   WantedBy=multi-user.target
-   ```
+     ```sh
+     ip addr replace 10.1.1.14/28 dev enp2s0
+     ip link set enp2s0 up
+     ```
+
+   - **Fedora, Red Hat:** save as `/etc/systemd/system/xgs-mgmt-addr.service`,
+     then `sudo systemctl enable --now xgs-mgmt-addr.service`:
+
+     ```ini
+     [Unit]
+     Description=Management port address
+     After=network.target
+
+     [Service]
+     Type=oneshot
+     RemainAfterExit=yes
+     ExecStart=/usr/sbin/ip addr replace 10.1.1.14/28 dev enp2s0
+     ExecStart=/usr/sbin/ip link set enp2s0 up
+
+     [Install]
+     WantedBy=multi-user.target
+     ```
+
+   Once the port is up you can still change it in the desktop tool.
 
    More in [Install Requirements](docs/install-requirements.md).
 
@@ -409,3 +415,12 @@ This project is licensed under the GNU General Public License, version 2 or
 (at your option) any later version. See [LICENSE](LICENSE). Source files use
 the SPDX identifier `GPL-2.0-or-later`.
 
+## Reporting a problem
+
+In a browser, open this repository on GitHub, click **Issues**, then
+**New issue** (a free GitHub account is needed). Say what happened, give the
+appliance model, the distribution and `uname -r`, and attach the logs from
+[Failure Logs](#failure-logs).
+
+**Issues are public:** remove MAC addresses, IP addresses, host names and
+serial numbers from the logs before you attach them.
