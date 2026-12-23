@@ -114,6 +114,17 @@ documented and accepted. Everything lives in the [`vulnerabilities/`](vulnerabil
 5. **Router use:** plug the WAN into faceplate Port 2 and the LAN clients into
    the other ports. NAT, DHCP and the firewall rules are set up by the
    installer; see [NAT, DHCP and firewall](#nat-dhcp-and-firewall).
+6. **Management port:** in Linux it is `enp2s0` or an equivalent name
+   (`ip -br link`). You will normally have given it an address when you set
+   up Linux; the installer never changes it. If it has none, or loses it at a
+   restart, store one with `nmcli` (your port's name and address):
+
+   ```sh
+   sudo nmcli connection add type ethernet ifname enp2s0 con-name xgs-mgmt ipv4.method manual ipv4.addresses 10.1.1.14/28 802-3-ethernet.cloned-mac-address permanent
+   sudo nmcli connection up xgs-mgmt
+   ```
+
+   More in [Install Requirements](docs/install-requirements.md).
 
 ### Offline alternative: copy a test bundle instead of cloning
 
@@ -168,11 +179,13 @@ The installer sets up the router functions automatically:
   Faceplate Port N is interface `octep(N-1)`. `xgs-nat.service` applies this at
   every boot (iptables masquerade plus a policy route, table 100, so LAN
   traffic uses the WAN even if another uplink has a lower-metric default
-  route; the gateway is read from the WAN's DHCP default route).
+  route; the gateway is read from the WAN's DHCP default route, or is the
+  one you set with a fixed WAN address, see "Fixed (manual) addresses" below).
 - **LAN addressing:** `scripts/nat/xgs-lan.sh` (run by `xgs-nat.service`)
   gives each LAN port its router address: `octep0` = `10.4.4.10/28`, `octepN`
   (N = 2 to 9) = `10.4.(10+N).10/28`, through NetworkManager profiles or plain
-  `ip addr` when NetworkManager is not running.
+  `ip addr` when NetworkManager is not running. A port given its own address
+  with `xgs-port.sh` keeps that address instead.
 - **DHCP:** the Kea DHCPv4 server (installed by `install.sh`, config
   `/etc/kea/kea-dhcp4.conf`) serves `.2`-`.9` on each LAN `/28`. A distro
   default config is kept as `/etc/kea/kea-dhcp4.conf.dist`. Static leases go
@@ -200,9 +213,11 @@ The installer sets up the router functions automatically:
 
   More in [docs/install-requirements.md](docs/install-requirements.md#firewall-ufw).
 
-`octep1` (WAN) and the management port `enp2s0` are never reconfigured; set
-them up yourself (WAN via DHCP is typical). `enp2s0` is the out-of-band management port; see
-[docs/install-requirements.md](docs/install-requirements.md) for how to give it an address.
+`octep1` (WAN) is left as it is, typically on DHCP, unless you give it a fixed
+address with `xgs-port.sh` (see "Fixed (manual) addresses" below). The
+out-of-band management port `enp2s0` is never reconfigured; step 6 of the
+installation and [docs/install-requirements.md](docs/install-requirements.md)
+show how to give it an address.
 
 If you only have the WAN gateway and don't want `enp2s0` (management) NATed out the WAN, put `MGMT_NAT=0` in `/etc/xgs-nat.conf` and run `sudo systemctl restart xgs-nat`; the LAN ports are still NATed.
 
@@ -213,10 +228,32 @@ Optional scripts in `/usr/local/xgs/linux/scripts/nat/` (run with `sudo`):
 | `xgs-nat.sh start` | Default: LAN and management subnet out Port 2 (`octep1`) |
 | `nat-port4.sh` | Same, but out Port 4 (`octep3`) |
 | `nat-off.sh` | No NAT |
+| `xgs-port.sh` | Fixed (manual) addresses on the WAN and LAN ports, and which port is the WAN; see below |
 | `xgs-nat.sh stop` | Remove NAT and the policy routes |
 
 To keep NAT off across reboots run `sudo touch /etc/xgs-nat-off`. Overrides
 (`WAN=`, `GW=`, `LAN_NETS=`, `MGMT_NET=`, `MGMT_IF=`) go in `/etc/xgs-nat.conf`.
+
+**Fixed (manual) addresses.** `sudo xgs-port.sh ...` in the same folder.
+Applied at once, kept across restarts. `<port>` is `octepN` or `PortN`.
+
+| Command | Result |
+| --- | --- |
+| `status` | Lists the ports: role, link, address, setting. |
+| `lan <port> <address/prefix>` | LAN port on its own subnet, NATed like the others. A port that had that subnet is released. |
+| `lan <port> default` | Back to the project address and DHCP service (`release` or `dhcp` also work). |
+| `wan <port> <address/prefix> <gateway> [<dns>,<dns>]` | Fixed WAN address. Any port can be the WAN; the old WAN port goes back to normal. |
+| `wan <port> dhcp` | WAN on DHCP (`wan Port2 dhcp` is the install default). |
+
+Example: `sudo xgs-port.sh wan Port2 192.0.2.5/28 192.0.2.1 198.51.100.1` and
+`sudo xgs-port.sh lan Port7 192.168.50.1/28`.
+
+- Kea only serves the project's subnets: clients on a LAN port with its own
+  subnet need fixed addresses.
+- `ufw` is not changed. The WAN stays behind its default deny. For clients on
+  a new LAN subnet to reach the appliance itself: `sudo ufw allow in from <subnet>`.
+- Use this and not the desktop network tool: the LAN ports are set again at
+  every start-up. The settings are stored in `/etc/xgs-nat.conf`.
 
 ### Changing the DNS servers for LAN hosts
 

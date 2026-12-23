@@ -15,6 +15,10 @@ MGMT_NET=10.1.1.0/28   # management subnet (enp2s0), also NATed out the WAN; enp
 MGMT_IF=enp2s0
 MGMT_NAT=1   # set MGMT_NAT=0 in /etc/xgs-nat.conf to leave enp2s0 out of NAT (WAN gateway only)
 # Optional overrides: WAN=, GW=, LAN_NETS=, MGMT_NET=, MGMT_IF=, MGMT_NAT= in /etc/xgs-nat.conf
+# Fixed addresses (set by xgs-lan.sh, see there): LAN_ADDR_octepN=<address/prefix> puts that
+# LAN port on its own subnet, which is NATed like the others; WAN_ADDR=<address/prefix>
+# with GW= is a fixed WAN address, so no DHCP route is waited for.
+WAN_ADDR=
 BLOCK_LAN_TO_MGMT=0   # set to 1 in /etc/xgs-nat.conf to drop forwarded LAN -> management traffic (off: unchanged behaviour)
 
 [ -r /etc/xgs-nat.conf ] && . /etc/xgs-nat.conf
@@ -23,6 +27,24 @@ MGMT_NET_NAT=; [ "$MGMT_NAT" = 0 ] || MGMT_NET_NAT=$MGMT_NET
 # The conf is sourced as root: refuse values that are not plain interface names or address lists.
 case $WAN$MGMT_IF in *[!A-Za-z0-9_.-]*|'') echo "xgs-nat: invalid WAN/MGMT_IF" >&2; exit 64 ;; esac
 case $GW$MGMT_NET$LAN_NETS in *[!0-9./\ ]*|'') echo "xgs-nat: invalid GW/MGMT_NET/LAN_NETS" >&2; exit 64 ;; esac
+
+# the subnet of every LAN port that has its own fixed address joins the NATed subnets
+for n in 0 2 3 4 5 6 7 8 9; do
+	eval "a=\${LAN_ADDR_octep$n:-}"
+	[ -n "$a" ] || continue
+	net=
+	case $a in *[!0-9./]*) ;; *)
+		net=$(echo "$a" | awk -F'[./]' 'NF == 5 && $1 < 256 && $2 < 256 && $3 < 256 && $4 < 256 && $5 >= 1 && $5 <= 32 {
+			ip = (($1 * 256 + $2) * 256 + $3) * 256 + $4; s = 1
+			for (i = $5; i < 32; i++) s *= 2
+			ip = int(ip / s) * s
+			printf "%d.%d.%d.%d/%d", int(ip / 16777216), int(ip / 65536) % 256, int(ip / 256) % 256, ip % 256, $5 }') ;;
+	esac
+	[ -n "$net" ] || { echo "xgs-nat: LAN_ADDR_octep$n ignored (not an address/prefix)" >&2; continue; }
+	case " $LAN_NETS " in *" $net "*) ;; *) LAN_NETS="$LAN_NETS $net" ;; esac
+done
+WAN_FIXED=
+case $WAN_ADDR in '' | dhcp) ;; *) WAN_FIXED=1 ;; esac
 
 nat_rules() { # $1 = -A|-D; masquerade only our own LAN/management sources
 	for net in $LAN_NETS $MGMT_NET_NAT; do
@@ -95,8 +117,9 @@ start)
 	# The main table's default route can prefer enp2s0 (lower metric), so
 	# pin the OCTEP LAN subnet to the WAN with a policy route. The unit can
 	# start before DHCP completes, so wait for the WAN default route.
+	# With a fixed WAN address there is no DHCP route to wait for; GW= is used.
 	i=0
-	while [ $i -lt 90 ] && [ -z "$(ip -4 route show default dev $WAN 2>/dev/null)" ]; do
+	while [ -z "$WAN_FIXED" ] && [ $i -lt 90 ] && [ -z "$(ip -4 route show default dev $WAN 2>/dev/null)" ]; do
 		sleep 1; i=$((i + 1))
 	done
 	DHCP_GW=$(ip -4 route show default dev $WAN 2>/dev/null | awk '{print $3; exit}')

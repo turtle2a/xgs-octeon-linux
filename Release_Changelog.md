@@ -4,6 +4,11 @@
 
 Newest entries first. Release-level changes only; development detail lives elsewhere.
 
+## Unreleased
+
+- Fixed (manual) addresses with the new `scripts/nat/xgs-port.sh`: a LAN port on its own subnet (`lan <port> <address/prefix>`), NATed like the others, and released again with `lan <port> default`; a fixed address, gateway and DNS servers on the WAN (`wan <port> <address/prefix> <gateway> [<dns>]`), on Port 2 or any other port. Kept across restarts. Nothing changes for a system that does not use it.
+- README: how to give the management port a stored address.
+
 ## 1.0.1-alpha
 
 **To run this release**, on the appliance. Pick one:

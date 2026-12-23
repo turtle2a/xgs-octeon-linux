@@ -7,11 +7,40 @@
 # NetworkManager profiles when nmcli exists, otherwise plain "ip addr".
 # octep1 (WAN) and enp2s0 (management) are never touched.
 # Run by xgs-nat.service before the NAT rules; safe to re-run.
+# Optional fixed addresses, set in /etc/xgs-nat.conf and kept across restarts:
+#   LAN_ADDR_octep6=192.168.50.1/28    that LAN port on its own subnet (any LAN port)
+#   WAN_ADDR=192.0.2.5/28              fixed address on the WAN port, with its gateway
+#   GW=192.0.2.1                       in GW= and its DNS servers in WAN_DNS=
+#   WAN_DNS=198.51.100.1,198.51.100.2  (WAN_ADDR=dhcp puts the WAN port back on DHCP)
+# Apply a change with: systemctl restart xgs-nat
 set -u
 DHCP_ATTEMPT_DIR=/run/xgs-octep-dhcp-attempted
 
 log() {
 	printf 'xgs-lan: %s\n' "$*"
+}
+
+WAN=octep1
+GW=
+WAN_ADDR=
+WAN_DNS=
+[ -r /etc/xgs-nat.conf ] && . /etc/xgs-nat.conf
+case $WAN in *[!A-Za-z0-9_.-]* | '') WAN=octep1 ;; esac
+case $WAN_ADDR in
+'' | dhcp | [0-9]*.[0-9]*.[0-9]*.[0-9]*/[0-9] | [0-9]*.[0-9]*.[0-9]*.[0-9]*/[0-9][0-9]) ;;
+*) log "WARNING: WAN_ADDR ignored (need address/prefix or dhcp)"; WAN_ADDR= ;;
+esac
+case $WAN_ADDR in *[!0-9./dhcp]*) log "WARNING: WAN_ADDR ignored (need address/prefix or dhcp)"; WAN_ADDR= ;; esac
+case $GW$WAN_DNS in *[!0-9.,]*) log "WARNING: GW or WAN_DNS is not an address; fixed WAN address ignored"; WAN_ADDR= ;; esac
+
+lan_addr() {	# lan_addr <iface> <project address>: the address set in /etc/xgs-nat.conf, else the project's
+	eval "fixed=\${LAN_ADDR_$1:-}"
+	case $fixed in
+	'') echo "$2" ;;
+	[0-9]*.[0-9]*.[0-9]*.[0-9]*/[0-9] | [0-9]*.[0-9]*.[0-9]*.[0-9]*/[0-9][0-9])
+		case $fixed in *[!0-9./]*) log "WARNING: LAN_ADDR_$1 ignored (not an address/prefix)" >&2; echo "$2" ;; *) echo "$fixed" ;; esac ;;
+	*) log "WARNING: LAN_ADDR_$1 ignored (not an address/prefix)" >&2; echo "$2" ;;
+	esac
 }
 
 configure_octep_dhcp() {
@@ -133,10 +162,27 @@ EOF
 	case $address in
 		''|--) address= ;;
 	esac
-	if [ -n "$address" ] &&
+	# a changed fixed address is not yet on the port: go on and activate the profile
+	case " $address " in
+	*" ${lan_addr:-$address} "*) address_ok=1 ;;
+	*) address_ok=0 ;;
+	esac
+	if [ -n "$address" ] && [ "$address_ok" = 1 ] &&
 		[ "$active_uuid" = "$profile_uuid" ]; then
 		rm -f "$DHCP_ATTEMPT_DIR/$iface"
 		log "DHCP is active on $iface ($address); existing default-route policy was preserved"
+		return 0
+	fi
+
+	# A port that has an address, but not the one now set for it, had its setting changed:
+	# activate the profile now. The retry delay below is for a port still waiting for an address.
+	if [ -n "$address" ] && [ "$address_ok" = 0 ]; then
+		rm -f "$DHCP_ATTEMPT_DIR/$iface"
+		if nmcli --wait 15 connection up "$profile_uuid" ifname "$iface" >/dev/null; then
+			log "$iface: address changed to $lan_addr"
+		else
+			log "WARNING: could not activate the changed address on $iface"
+		fi
 		return 0
 	fi
 
@@ -202,10 +248,12 @@ configure_all_octep_dhcp() {
 	# 10.4.(10+N).0/28, router at .10; Kea (kea/kea-dhcp4.conf) hands
 	# out .2-.9 on each. octep1 (WAN) and enp2s0 (management) are left to the
 	# operator and are never modified here.
-	configure_octep_dhcp octep0 manual 10.4.4.10/28
+	# the port named as the WAN (WAN= in /etc/xgs-nat.conf) is not set up as a LAN port
+	[ "$WAN" = octep0 ] || configure_octep_dhcp octep0 manual "$(lan_addr octep0 10.4.4.10/28)"
 	port=2
 	while [ "$port" -lt 10 ]; do
-		configure_octep_dhcp "octep$port" manual "10.4.$((10 + port)).10/28"
+		[ "$WAN" = "octep$port" ] ||
+			configure_octep_dhcp "octep$port" manual "$(lan_addr "octep$port" "10.4.$((10 + port)).10/28")"
 		port=$((port + 1))
 	done
 	# Kea only binds interfaces that already have an address, so restart it once
@@ -219,6 +267,70 @@ configure_all_octep_dhcp() {
 	fi
 }
 
+# WAN_ADDR in /etc/xgs-nat.conf: fixed address, gateway (GW) and DNS (WAN_DNS) on the
+# WAN port. Without WAN_ADDR the WAN port is not touched.
+configure_wan_fixed() {
+	[ -n "$WAN_ADDR" ] || return 0
+	ip link show "$WAN" >/dev/null 2>&1 || { log "WAN_ADDR: $WAN not present"; return 0; }
+	if ! command -v nmcli >/dev/null 2>&1 || ! systemctl is-active --quiet NetworkManager; then
+		[ "$WAN_ADDR" = dhcp ] && return 0
+		ip addr replace "$WAN_ADDR" dev "$WAN" && ip link set "$WAN" up &&
+			{ [ -z "$GW" ] || ip route replace default via "$GW" dev "$WAN"; } &&
+			log "$WAN: $WAN_ADDR${GW:+ gateway $GW} set with ip (no NetworkManager; DNS not set)"
+		return 0
+	fi
+	wan_uuid=$(nmcli -g GENERAL.CON-UUID device show "$WAN" 2>/dev/null || true)
+	case $wan_uuid in '' | --) wan_uuid= ;; esac
+	# As for the LAN ports: the active profile is used only when it is bound to this
+	# port by name. Any other profile belongs to the operator and is never changed.
+	if [ -n "$wan_uuid" ] &&
+		[ "$(nmcli -g connection.interface-name connection show "$wan_uuid" 2>/dev/null || true)" != "$WAN" ]; then
+		log "$WAN: active profile $wan_uuid is not bound to $WAN; left unchanged"
+		wan_uuid=
+	fi
+	[ -n "$wan_uuid" ] ||
+		wan_uuid=$(nmcli -g connection.uuid connection show "xgs-$WAN-wan" 2>/dev/null || true)
+	case $wan_uuid in
+	'' | --)
+		[ "$WAN_ADDR" = dhcp ] && return 0
+		nmcli connection add type ethernet ifname "$WAN" con-name "xgs-$WAN-wan" \
+			ipv6.method link-local 802-3-ethernet.cloned-mac-address permanent \
+			connection.autoconnect yes >/dev/null || {
+			log "WARNING: could not create a profile for $WAN"
+			return 0
+		}
+		wan_uuid=$(nmcli -g connection.uuid connection show "xgs-$WAN-wan" 2>/dev/null || true)
+		;;
+	esac
+	[ -n "$wan_uuid" ] || { log "WARNING: no NetworkManager profile for $WAN"; return 0; }
+	if [ "$WAN_ADDR" = dhcp ]; then
+		[ "$(nmcli -g ipv4.method connection show "$wan_uuid" 2>/dev/null)" = auto ] && return 0
+		nmcli connection modify "$wan_uuid" ipv4.method auto ipv4.addresses "" ipv4.gateway "" \
+			ipv4.dns "" ipv4.ignore-auto-dns no &&
+			nmcli --wait 0 connection up "$wan_uuid" ifname "$WAN" >/dev/null &&
+			log "$WAN: back to DHCP"
+		return 0
+	fi
+	[ -n "$GW" ] || log "WARNING: WAN_ADDR is set without GW=: $WAN gets no default route"
+	nmcli connection modify "$wan_uuid" ipv4.method manual ipv4.addresses "$WAN_ADDR" \
+		ipv4.gateway "$GW" ipv4.dns "$WAN_DNS" ipv4.ignore-auto-dns yes ipv4.never-default no \
+		connection.autoconnect yes || {
+		log "WARNING: NetworkManager did not take the fixed settings for $WAN"
+		return 0
+	}
+	# already active with these values: leave the link alone
+	wan_dns_now=$(nmcli -g IP4.DNS device show "$WAN" 2>/dev/null | sed 's/ | /,/g')
+	if ip -4 -o addr show dev "$WAN" 2>/dev/null | grep -q " inet $WAN_ADDR " &&
+		{ [ -z "$GW" ] || ip -4 route show default dev "$WAN" 2>/dev/null | grep -q "via $GW "; } &&
+		[ "$wan_dns_now" = "$WAN_DNS" ]; then
+		log "$WAN: fixed address $WAN_ADDR is active"
+		return 0
+	fi
+	nmcli --wait 15 connection up "$wan_uuid" ifname "$WAN" >/dev/null &&
+		log "$WAN: fixed address $WAN_ADDR${GW:+, gateway $GW}${WAN_DNS:+, DNS $WAN_DNS} set" ||
+		log "WARNING: fixed settings stored for $WAN but not active (no link?)"
+}
+
 # The interfaces appear when SDP bring-up finishes; wait for them.
 i=0
 while [ "$i" -lt 120 ] && ! ip link show octep0 >/dev/null 2>&1; do
@@ -228,4 +340,5 @@ while [ "$i" -lt 120 ] && ! ip link show octep0 >/dev/null 2>&1; do
 done
 ip link show octep0 >/dev/null 2>&1 || { log "octep0 not present; nothing to do"; exit 0; }
 configure_all_octep_dhcp
+configure_wan_fixed
 exit 0
