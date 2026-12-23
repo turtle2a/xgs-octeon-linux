@@ -424,3 +424,5 @@ appliance model, the distribution and `uname -r`, and attach the logs from
 
 **Issues are public:** remove MAC addresses, IP addresses, host names and
 serial numbers from the logs before you attach them.
+
+Step by step: [Feedback_and_Issues_Howto.md](Feedback_and_Issues_Howto.md).
